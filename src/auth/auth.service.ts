@@ -118,8 +118,13 @@ export class AuthService {
     newPassword: string,
   ) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || !(await bcrypt.compare(currentPassword, user.password))) {
-      throw new UnauthorizedException('Current password is incorrect');
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+    // 400, not 401: the session is valid, the input is wrong. A 401 makes
+    // the frontend's auth interceptor refresh/retry or log the user out.
+    if (!(await bcrypt.compare(currentPassword, user.password))) {
+      throw new BadRequestException('Current password is incorrect');
     }
     if (await bcrypt.compare(newPassword, user.password)) {
       throw new BadRequestException(
