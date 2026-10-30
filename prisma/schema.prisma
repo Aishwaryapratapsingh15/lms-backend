@@ -342,6 +342,28 @@ model ContactSubmission {
   @@map("contact_submissions")
 }
 
+// Job applications from the website careers form. The resume file itself is
+// not stored; it is emailed to HR as an attachment.
+model JobApplication {
+  id             String    @id @default(uuid())
+  role           String
+  experience     String
+  name           String
+  email          String
+  phone          String
+  location       String
+  notice         String
+  link           String?
+  source         String?
+  resumeFileName String
+  resumeSize     Int
+  emailSentAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([createdAt])
+  @@map("job_applications")
+}
+
 model PublicFormSubmission {
   id        String   @id @default(uuid())
   name      String?

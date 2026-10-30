@@ -1,8 +1,10 @@
 import { createHmac, randomInt } from 'crypto';
 import {
+  BadRequestException,
   HttpException,
   Injectable,
   InternalServerErrorException,
+  Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
@@ -13,9 +15,16 @@ import { SendOtpDto } from './dto/send-otp.dto';
 import { SubmitPublicFormDto } from './dto/submit-public-form.dto';
 import { TeamsNotificationService } from '../notifications/teams-notification.service';
 import { EmailService } from '../email/email.service';
+import {
+  assertSafeAttachment,
+  sanitizeFilename,
+} from '../email/attachment.util';
+import { CareerApplicationDto } from './dto/career-application.dto';
 
 @Injectable()
 export class PublicFormsService {
+  private readonly logger = new Logger(PublicFormsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
@@ -274,6 +283,75 @@ export class PublicFormsService {
     };
   }
 
+  async submitCareerApplication(
+    dto: CareerApplicationDto,
+    resume?: Express.Multer.File,
+  ) {
+    if (!resume?.size) {
+      throw new BadRequestException('Resume is required');
+    }
+    const fileName = sanitizeFilename(resume.originalname);
+    if (!/\.(pdf|docx?)$/i.test(fileName)) {
+      throw new BadRequestException('Resume must be a PDF or Word file');
+    }
+    assertSafeAttachment(fileName, resume.buffer);
+
+    const name = dto.name.trim();
+    const application = await this.prisma.jobApplication.create({
+      data: {
+        role: dto.role.trim(),
+        experience: dto.experience.trim(),
+        name,
+        email: dto.email.trim().toLowerCase(),
+        phone: dto.phone.trim(),
+        location: dto.location.trim(),
+        notice: dto.notice.trim(),
+        link: this.optional(dto.link),
+        source: this.optional(dto.source),
+        resumeFileName: fileName,
+        resumeSize: resume.size,
+      },
+    });
+
+    try {
+      await this.sendMail({
+        to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
+        replyTo: application.email,
+        subject: `Job application: ${application.role} - ${name}`,
+        html: this.careerEmailHtml(application),
+        text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}`,
+        attachments: [{ filename: fileName, content: resume.buffer }],
+      });
+    } catch (error) {
+      // The resume is only ever held in memory, so if HR never got it the
+      // row is useless. Drop it and fail so the applicant can retry.
+      this.logger.error(
+        `Career application email failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      await this.prisma.jobApplication
+        .delete({ where: { id: application.id } })
+        .catch(() => undefined);
+      throw new InternalServerErrorException({
+        message: 'We could not send your application. Please try again later.',
+      });
+    }
+
+    await this.prisma.jobApplication
+      .update({
+        where: { id: application.id },
+        data: { emailSentAt: new Date() },
+      })
+      .catch((error) =>
+        this.logger.error(`Could not mark application sent: ${String(error)}`),
+      );
+
+    return {
+      status: 200,
+      message: 'Application received',
+      applicationId: application.id,
+    };
+  }
+
   listGeneralEnquiries() {
     return this.prisma.publicFormSubmission.findMany({
       orderBy: { createdAt: 'desc' },
@@ -283,9 +361,11 @@ export class PublicFormsService {
   private async sendMail(data: {
     to: string | string[];
     bcc?: string[];
+    replyTo?: string;
     subject: string;
     html: string;
     text: string;
+    attachments?: Array<{ filename: string; content: Buffer }>;
   }) {
     const host = this.config.get<string>('SMTP_HOST');
     const port = Number(this.config.get('SMTP_PORT') ?? 587);
@@ -354,6 +434,37 @@ export class PublicFormsService {
 
   private enquiryEmailHtml(dto: SubmitPublicFormDto) {
     return `<html><body style="font-family:Arial,sans-serif"><h2>User Message</h2><p><strong>Name:</strong> ${this.escape(dto.name) || 'N/A'}</p><p><strong>Email:</strong> ${this.escape(dto.email)}</p><p><strong>Contact:</strong> ${this.escape(dto.contact) || 'N/A'}</p><p><strong>Service/Product:</strong> ${this.escape(dto.product) || 'N/A'}</p><p><strong>Message:</strong><br>${this.escape(dto.message) || 'N/A'}</p></body></html>`;
+  }
+
+  private careerEmailHtml(application: {
+    role: string;
+    experience: string;
+    name: string;
+    email: string;
+    phone: string;
+    location: string;
+    notice: string;
+    link: string | null;
+    source: string | null;
+  }) {
+    const rows: Array<[string, string]> = [
+      ['Position', application.role],
+      ['Experience', application.experience],
+      ['Name', application.name],
+      ['Email', application.email],
+      ['Phone', application.phone],
+      ['Current location', application.location],
+      ['Notice period', application.notice],
+      ['LinkedIn / portfolio', application.link ?? 'N/A'],
+      ['Source', application.source ?? ''],
+    ];
+    const tableRows = rows
+      .map(
+        ([label, value]) =>
+          `<tr><th align="left">${label}</th><td>${this.escape(value)}</td></tr>`,
+      )
+      .join('');
+    return `<html><body><h2 style="text-align:center">New Job Application</h2><table style="width:100%;border-collapse:collapse" border="1">${tableRows}</table><p>The resume is attached.</p></body></html>`;
   }
 
   private contactEmailHtml(dto: ContactSubmissionDto) {

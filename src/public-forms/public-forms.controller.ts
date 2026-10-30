@@ -1,5 +1,15 @@
-import { Body, Controller, Delete, Post, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Post,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CareerApplicationDto } from './dto/career-application.dto';
 import { ContactSubmissionDto } from './dto/contact-submission.dto';
 import { SendOtpDto } from './dto/send-otp.dto';
 import { SubmitPublicFormDto } from './dto/submit-public-form.dto';
@@ -7,6 +17,8 @@ import { PublicFormsService } from './public-forms.service';
 import { RateLimit } from '../common/decorators/rate-limit.decorator';
 import { RateLimitGuard } from '../common/guards/rate-limit.guard';
 import { SkipCsrf } from '../common/decorators/skip-csrf.decorator';
+
+const MAX_RESUME_SIZE = 5 * 1024 * 1024;
 
 @ApiTags('Public Forms')
 @Controller()
@@ -52,5 +64,23 @@ export class PublicFormsController {
   @ApiOperation({ summary: 'Submit the public contact form' })
   submitContact(@Body() dto: ContactSubmissionDto) {
     return this.publicFormsService.submitContact(dto);
+  }
+
+  @Post('public/forms/careers')
+  @RateLimit(5, 600)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Submit a job application; the resume is emailed to HR (public)',
+  })
+  @UseInterceptors(
+    FileInterceptor('resume', {
+      limits: { fileSize: MAX_RESUME_SIZE, files: 1 },
+    }),
+  )
+  submitCareers(
+    @Body() dto: CareerApplicationDto,
+    @UploadedFile() resume?: Express.Multer.File,
+  ) {
+    return this.publicFormsService.submitCareerApplication(dto, resume);
   }
 }
