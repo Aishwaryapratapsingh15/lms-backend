@@ -68,6 +68,54 @@ export class CareerApplicationDto {
   @MaxLength(100)
   source?: string;
 
-  @ApiProperty({ type: 'string', format: 'binary', description: 'PDF/DOC/DOCX, max 5 MB' })
+  @ApiProperty({ required: false, example: '+91' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  countryCode?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  currentCtc?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  expectedCtc?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'LinkedIn or portfolio URL (the website posts it as `profile`)',
+  })
+  @IsOptional()
+  @ValidateIf((o: CareerApplicationDto) => o.profile !== '')
+  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @MaxLength(500)
+  profile?: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Consent checkbox ("on" when ticked)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  consent?: string;
+
+  @ApiProperty({ required: false, description: 'Cloudflare Turnstile token' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  captchaToken?: string;
+
+  @ApiProperty({
+    type: 'string',
+    format: 'binary',
+    description: 'PDF/DOC/DOCX, max 5 MB',
+  })
   resume?: unknown;
 }

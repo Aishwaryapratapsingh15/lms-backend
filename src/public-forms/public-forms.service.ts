@@ -20,6 +20,14 @@ import {
   sanitizeFilename,
 } from '../email/attachment.util';
 import { CareerApplicationDto } from './dto/career-application.dto';
+import { EnquiryDto, EnquiryFormName } from './dto/enquiry.dto';
+
+const ENQUIRY_FORM_LABELS: Record<EnquiryFormName, string> = {
+  contact: 'Contact',
+  requirements: 'Requirements',
+  'talk-to-expert': 'Talk to an Expert',
+  enquiry: 'Website',
+};
 
 @Injectable()
 export class PublicFormsService {
@@ -283,6 +291,134 @@ export class PublicFormsService {
     };
   }
 
+  /**
+   * The four website enquiry forms. Each one becomes a WEBSITE lead (or an
+   * activity on the visitor's open lead), then the sales inbox is emailed.
+   * A 500 after the lead is saved means only the email failed; the website
+   * treats that as received.
+   */
+  async submitEnquiry(dto: EnquiryDto) {
+    const email = dto.email.trim().toLowerCase();
+    const name = dto.name.trim();
+    const phone = this.fullPhone(dto.countryCode, dto.phone);
+    const formLabel = ENQUIRY_FORM_LABELS[dto.formName];
+    const details: Array<[string, string | undefined]> = [
+      ['Form', formLabel],
+      ['Company', dto.company],
+      ['Industry', dto.industry],
+      ['Looking for', dto.lookingFor],
+      ['Interest', dto.interest],
+      ['Service', dto.service],
+      ['Product', dto.product],
+      ['Project type', dto.projectType],
+      ['Budget', dto.budget],
+      ['Start', dto.start],
+      ['Timeline', dto.timeline],
+      ['Location', dto.location],
+      ['Requirements', dto.requirements],
+      ['Message', dto.message],
+    ];
+
+    const lead = await this.prisma.$transaction(async (tx) => {
+      // Same "one active lead per email/phone" rule as submitContact.
+      const existing = await tx.lead.findFirst({
+        where: {
+          archivedAt: null,
+          OR: [
+            { email: { equals: email, mode: 'insensitive' } },
+            ...(phone ? [{ phone }] : []),
+          ],
+        },
+      });
+      if (existing) {
+        await tx.leadActivity.create({
+          data: {
+            leadId: existing.id,
+            type: LeadActivityType.UPDATED,
+            details: {
+              source: `website-${dto.formName}-resubmission`,
+              name,
+              ...Object.fromEntries(
+                details
+                  .filter(([, value]) => Boolean(value?.trim()))
+                  .map(([label, value]) => [label, value!.trim()]),
+              ),
+            },
+          },
+        });
+        return existing;
+      }
+
+      return tx.lead.create({
+        data: {
+          fullName: name,
+          email,
+          phone,
+          company: this.optional(dto.company),
+          product: this.optional(dto.product) ?? this.optional(dto.service),
+          source: 'WEBSITE',
+          leadType: 'EXTERNAL',
+          notes: this.leadNotes(details),
+        },
+      });
+    });
+
+    await this.teamsNotifications.notifyNewLead({
+      id: lead.id,
+      fullName: lead.fullName,
+      company: lead.company,
+      email: lead.email,
+      phone: lead.phone,
+      source: lead.source,
+      assignedToName: null,
+    });
+
+    await this.email.sendLeadAcknowledgementEmail({
+      leadId: lead.id,
+      toEmail: email,
+      clientName: lead.fullName,
+    });
+
+    try {
+      await this.sendMail({
+        to: this.recipientList(
+          'PUBLIC_CONTACT_TO',
+          'rahul.singh@eicetechnology.com,sameer.parashar@eicetechnology.com,amit.srivastava@eicetechnology.com',
+        ),
+        bcc: this.recipientList(
+          'PUBLIC_CONTACT_BCC',
+          'uma.tripathi@eicetechnology.com,ankit.rawat@eicetechnology.com',
+        ),
+        replyTo: email,
+        subject: `New ${formLabel} enquiry from ${name}`,
+        html: this.tableEmailHtml(`New ${formLabel} enquiry`, [
+          ['Name', name],
+          ['Email', email],
+          ['Phone', phone ?? ''],
+          ...details.map(([label, value]): [string, string] => [
+            label,
+            value?.trim() ?? '',
+          ]),
+        ]),
+        text: `New ${formLabel} enquiry from ${name}. Email: ${email}, Phone: ${phone ?? 'N/A'}`,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Enquiry email failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new InternalServerErrorException({
+        message: 'Enquiry stored, but email failed to send.',
+        leadId: lead.id,
+      });
+    }
+
+    return {
+      status: 200,
+      message: 'Enquiry received.',
+      leadId: lead.id,
+    };
+  }
+
   async submitCareerApplication(
     dto: CareerApplicationDto,
     resume?: Express.Multer.File,
@@ -303,10 +439,10 @@ export class PublicFormsService {
         experience: dto.experience.trim(),
         name,
         email: dto.email.trim().toLowerCase(),
-        phone: dto.phone.trim(),
+        phone: this.fullPhone(dto.countryCode, dto.phone) ?? dto.phone.trim(),
         location: dto.location.trim(),
         notice: dto.notice.trim(),
-        link: this.optional(dto.link),
+        link: this.optional(dto.link) ?? this.optional(dto.profile),
         source: this.optional(dto.source),
         resumeFileName: fileName,
         resumeSize: resume.size,
@@ -318,8 +454,11 @@ export class PublicFormsService {
         to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
         replyTo: application.email,
         subject: `Job application: ${application.role} - ${name}`,
-        html: this.careerEmailHtml(application),
-        text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}`,
+        html: this.careerEmailHtml(application, {
+          currentCtc: this.optional(dto.currentCtc),
+          expectedCtc: this.optional(dto.expectedCtc),
+        }),
+        text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}, Current CTC: ${dto.currentCtc ?? 'N/A'}, Expected CTC: ${dto.expectedCtc ?? 'N/A'}`,
         attachments: [{ filename: fileName, content: resume.buffer }],
       });
     } catch (error) {
@@ -411,6 +550,25 @@ export class PublicFormsService {
     return trimmed ? trimmed : null;
   }
 
+  /** "+91" + "99999 99999" -> "+91 9999999999"; null without a number. */
+  private fullPhone(countryCode?: string, phone?: string) {
+    const number = phone?.replace(/\s+/g, '').trim();
+    if (!number) return null;
+    const code = countryCode?.trim().replace(/^\+?/, '+');
+    return code && code !== '+' ? `${code} ${number}` : number;
+  }
+
+  private tableEmailHtml(title: string, rows: Array<[string, string]>) {
+    const tableRows = rows
+      .filter(([, value]) => value !== '')
+      .map(
+        ([label, value]) =>
+          `<tr><th align="left">${this.escape(label)}</th><td>${this.escape(value)}</td></tr>`,
+      )
+      .join('');
+    return `<html><body><h2 style="text-align:center">${this.escape(title)}</h2><table style="width:100%;border-collapse:collapse" border="1">${tableRows}</table></body></html>`;
+  }
+
   private leadNotes(entries: Array<[string, string | undefined]>) {
     return entries
       .filter(([, value]) => Boolean(value?.trim()))
@@ -436,20 +594,25 @@ export class PublicFormsService {
     return `<html><body style="font-family:Arial,sans-serif"><h2>User Message</h2><p><strong>Name:</strong> ${this.escape(dto.name) || 'N/A'}</p><p><strong>Email:</strong> ${this.escape(dto.email)}</p><p><strong>Contact:</strong> ${this.escape(dto.contact) || 'N/A'}</p><p><strong>Service/Product:</strong> ${this.escape(dto.product) || 'N/A'}</p><p><strong>Message:</strong><br>${this.escape(dto.message) || 'N/A'}</p></body></html>`;
   }
 
-  private careerEmailHtml(application: {
-    role: string;
-    experience: string;
-    name: string;
-    email: string;
-    phone: string;
-    location: string;
-    notice: string;
-    link: string | null;
-    source: string | null;
-  }) {
+  private careerEmailHtml(
+    application: {
+      role: string;
+      experience: string;
+      name: string;
+      email: string;
+      phone: string;
+      location: string;
+      notice: string;
+      link: string | null;
+      source: string | null;
+    },
+    ctc: { currentCtc: string | null; expectedCtc: string | null },
+  ) {
     const rows: Array<[string, string]> = [
       ['Position', application.role],
       ['Experience', application.experience],
+      ['Current CTC', ctc.currentCtc ?? 'N/A'],
+      ['Expected CTC', ctc.expectedCtc ?? 'N/A'],
       ['Name', application.name],
       ['Email', application.email],
       ['Phone', application.phone],

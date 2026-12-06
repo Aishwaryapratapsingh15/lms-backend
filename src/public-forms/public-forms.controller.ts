@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  Ip,
   Post,
   UploadedFile,
   UseGuards,
@@ -11,9 +12,11 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CareerApplicationDto } from './dto/career-application.dto';
 import { ContactSubmissionDto } from './dto/contact-submission.dto';
+import { EnquiryDto } from './dto/enquiry.dto';
 import { SendOtpDto } from './dto/send-otp.dto';
 import { SubmitPublicFormDto } from './dto/submit-public-form.dto';
 import { PublicFormsService } from './public-forms.service';
+import { TurnstileService } from './turnstile.service';
 import { RateLimit } from '../common/decorators/rate-limit.decorator';
 import { RateLimitGuard } from '../common/guards/rate-limit.guard';
 import { SkipCsrf } from '../common/decorators/skip-csrf.decorator';
@@ -25,7 +28,10 @@ const MAX_RESUME_SIZE = 5 * 1024 * 1024;
 @UseGuards(RateLimitGuard)
 @SkipCsrf()
 export class PublicFormsController {
-  constructor(private readonly publicFormsService: PublicFormsService) {}
+  constructor(
+    private readonly publicFormsService: PublicFormsService,
+    private readonly turnstile: TurnstileService,
+  ) {}
 
   @Post(['public/forms/otp', 'otp.php'])
   @RateLimit(5, 600)
@@ -66,6 +72,17 @@ export class PublicFormsController {
     return this.publicFormsService.submitContact(dto);
   }
 
+  @Post('public/forms/enquiry')
+  @RateLimit(10, 600)
+  @ApiOperation({
+    summary:
+      'Submit one of the website enquiry forms (contact, requirements, talk-to-expert, enquiry); Turnstile-checked',
+  })
+  async submitEnquiry(@Body() dto: EnquiryDto, @Ip() ip: string) {
+    await this.turnstile.verify(dto.captchaToken, ip);
+    return this.publicFormsService.submitEnquiry(dto);
+  }
+
   @Post('public/forms/careers')
   @RateLimit(5, 600)
   @ApiConsumes('multipart/form-data')
@@ -77,10 +94,12 @@ export class PublicFormsController {
       limits: { fileSize: MAX_RESUME_SIZE, files: 1 },
     }),
   )
-  submitCareers(
+  async submitCareers(
     @Body() dto: CareerApplicationDto,
+    @Ip() ip: string,
     @UploadedFile() resume?: Express.Multer.File,
   ) {
+    await this.turnstile.verify(dto.captchaToken, ip);
     return this.publicFormsService.submitCareerApplication(dto, resume);
   }
 }
