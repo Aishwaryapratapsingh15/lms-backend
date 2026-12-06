@@ -355,6 +355,8 @@ model JobApplication {
   notice         String
   link           String?
   source         String?
+  currentCtc     Decimal?  @db.Decimal(7, 2)
+  expectedCtc    Decimal?  @db.Decimal(7, 2)
   resumeFileName String
   resumeSize     Int
   emailSentAt    DateTime?
@@ -362,6 +364,32 @@ model JobApplication {
 
   @@index([createdAt])
   @@map("job_applications")
+}
+
+// Enquiries from the new website's forms (contact page, home page,
+// "Talk to an Expert" panel, service/product/industry pages). No OTP step.
+model WebsiteEnquiry {
+  id          String   @id @default(uuid())
+  formName    String
+  name        String
+  email       String
+  phone       String?
+  company     String?
+  lookingFor  String?
+  service     String?
+  product     String?
+  industry    String?
+  projectType String?
+  location    String?
+  timeline    String?
+  budget      String?
+  currency    String?
+  message     String?
+  leadId      String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("website_enquiries")
 }
 
 model PublicFormSubmission {

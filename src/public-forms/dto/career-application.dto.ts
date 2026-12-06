@@ -1,11 +1,17 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateIf,
 } from 'class-validator';
 
@@ -55,12 +61,54 @@ export class CareerApplicationDto {
   @MaxLength(100)
   notice!: string;
 
+  @ApiProperty({ required: false, example: '+91' })
+  @IsOptional()
+  @ValidateIf((o: CareerApplicationDto) => o.countryCode !== '')
+  @Matches(/^\+?\d{1,4}$/, { message: 'countryCode must look like +91' })
+  countryCode?: string;
+
+  @ApiProperty({ description: 'Current CTC in lakh per annum (0 for freshers)', example: 6.5 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1000)
+  currentCtc!: number;
+
+  @ApiProperty({ description: 'Expected CTC in lakh per annum', example: 9 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1000)
+  expectedCtc!: number;
+
   @ApiProperty({ required: false, description: 'LinkedIn or portfolio URL' })
+  @IsOptional()
+  @ValidateIf((o: CareerApplicationDto) => o.profile !== '')
+  @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
+  @MaxLength(500)
+  profile?: string;
+
+  @ApiProperty({ required: false, description: 'Old name for `profile`' })
   @IsOptional()
   @ValidateIf((o: CareerApplicationDto) => o.link !== '')
   @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
   @MaxLength(500)
   link?: string;
+
+  @ApiProperty({ required: false, description: 'Checkbox value, e.g. "on"' })
+  @IsOptional()
+  @IsIn(['on', 'true'])
+  consent?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Cloudflare Turnstile token from the website widget. Single use, valid 5 minutes. Required when the server sets TURNSTILE_ENFORCE=true.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  captchaToken?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()

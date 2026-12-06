@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
-import { LeadActivityType } from '@prisma/client';
+import { Lead, LeadActivityType, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ContactSubmissionDto } from './dto/contact-submission.dto';
 import { SendOtpDto } from './dto/send-otp.dto';
@@ -20,6 +20,17 @@ import {
   sanitizeFilename,
 } from '../email/attachment.util';
 import { CareerApplicationDto } from './dto/career-application.dto';
+import {
+  WebsiteEnquiryDto,
+  WebsiteFormName,
+} from './dto/website-enquiry.dto';
+
+const WEBSITE_FORM_LABELS: Record<WebsiteFormName, string> = {
+  contact: 'Website contact',
+  requirements: 'Home page requirements',
+  'talk-to-expert': 'Talk to an Expert',
+  enquiry: 'Contact page',
+};
 
 @Injectable()
 export class PublicFormsService {
@@ -185,46 +196,20 @@ export class PublicFormsService {
         },
       });
 
-      // Someone who already has an open lead and contacts again should land
-      // on that SAME lead, not spawn a second competing record — this is
-      // the "one active lead per email/phone" rule the DB now enforces via
-      // partial unique indexes (see migration
-      // 20260910000000_add_lead_active_duplicate_unique_indexes). Without
-      // this check, a repeat public-form submission from an existing
-      // customer would crash with an unhandled unique-constraint error
-      // instead of gracefully attaching to their existing lead.
-      const existing = await tx.lead.findFirst({
-        where: {
-          archivedAt: null,
-          OR: [{ email: { equals: email, mode: 'insensitive' } }, { phone }],
+      const lead = await this.attachOrCreateLead(tx, {
+        email,
+        phone,
+        resubmissionSource: 'contact-form-resubmission',
+        details: {
+          name: dto.name.trim(),
+          companyName: dto.companyName.trim(),
+          requirement: dto.requirement.trim(),
+          product: this.optional(dto.product),
+          message: this.optional(dto.message),
         },
-      });
-      if (existing) {
-        await tx.leadActivity.create({
-          data: {
-            leadId: existing.id,
-            type: LeadActivityType.UPDATED,
-            details: {
-              source: 'contact-form-resubmission',
-              name: dto.name.trim(),
-              companyName: dto.companyName.trim(),
-              requirement: dto.requirement.trim(),
-              product: this.optional(dto.product),
-              message: this.optional(dto.message),
-            },
-          },
-        });
-        return { submission: created, lead: existing };
-      }
-
-      const leadRecord = await tx.lead.create({
-        data: {
+        create: {
           fullName: dto.name.trim(),
-          email,
-          phone,
           company: dto.companyName.trim(),
-          source: 'WEBSITE',
-          leadType: 'EXTERNAL',
           notes: this.leadNotes([
             ['Form', 'Contact'],
             ['Role', dto.role],
@@ -236,24 +221,10 @@ export class PublicFormsService {
           ]),
         },
       });
-      return { submission: created, lead: leadRecord };
+      return { submission: created, lead };
     });
 
-    await this.teamsNotifications.notifyNewLead({
-      id: lead.id,
-      fullName: lead.fullName,
-      company: lead.company,
-      email: lead.email,
-      phone: lead.phone,
-      source: lead.source,
-      assignedToName: null,
-    });
-
-    await this.email.sendLeadAcknowledgementEmail({
-      leadId: lead.id,
-      toEmail: email,
-      clientName: lead.fullName,
-    });
+    await this.announceLead(lead, email);
 
     try {
       await this.sendMail({
@@ -283,6 +254,106 @@ export class PublicFormsService {
     };
   }
 
+  /** Any enquiry form on the new website. No OTP: the lead is created at once. */
+  async submitEnquiry(dto: WebsiteEnquiryDto) {
+    const email = dto.email.toLowerCase();
+    const phone = this.fullPhone(dto.countryCode, dto.phone);
+    const formLabel = WEBSITE_FORM_LABELS[dto.formName];
+    const lookingFor = dto.lookingFor ?? dto.interest;
+    const timeline = dto.timeline ?? dto.start;
+    const message = dto.message ?? dto.requirements;
+    const fields: Array<[string, string | undefined]> = [
+      ['Form', formLabel],
+      ['Looking for', lookingFor],
+      ['Service', dto.service],
+      ['Product', dto.product],
+      ['Industry', dto.industry],
+      ['Project type', dto.projectType],
+      ['Location', dto.location],
+      ['Timeline', timeline],
+      ['Budget', dto.budget],
+      ['Currency', dto.currency],
+      ['Message', message],
+    ];
+
+    const { enquiry, lead } = await this.prisma.$transaction(async (tx) => {
+      const lead = await this.attachOrCreateLead(tx, {
+        email,
+        phone,
+        resubmissionSource: `website-${dto.formName}-resubmission`,
+        details: Object.fromEntries(
+          fields.filter(([, value]) => value).map(([k, v]) => [k, v!]),
+        ),
+        create: {
+          fullName: dto.name,
+          company: dto.company ?? null,
+          product: dto.product ?? dto.service ?? null,
+          notes: this.leadNotes(fields),
+        },
+      });
+      const enquiry = await tx.websiteEnquiry.create({
+        data: {
+          formName: dto.formName,
+          name: dto.name,
+          email,
+          phone,
+          company: dto.company,
+          lookingFor,
+          service: dto.service,
+          product: dto.product,
+          industry: dto.industry,
+          projectType: dto.projectType,
+          location: dto.location,
+          timeline,
+          budget: dto.budget,
+          currency: dto.currency,
+          message,
+          leadId: lead.id,
+        },
+      });
+      return { enquiry, lead };
+    });
+
+    await this.announceLead(lead, email);
+
+    try {
+      await this.sendMail({
+        to: this.recipientList(
+          'PUBLIC_CONTACT_TO',
+          'rahul.singh@eicetechnology.com,sameer.parashar@eicetechnology.com,amit.srivastava@eicetechnology.com',
+        ),
+        bcc: this.recipientList(
+          'PUBLIC_CONTACT_BCC',
+          'uma.tripathi@eicetechnology.com,ankit.rawat@eicetechnology.com',
+        ),
+        replyTo: email,
+        subject: `New ${formLabel} enquiry from ${dto.name}`,
+        html: this.tableEmailHtml(`New ${formLabel} enquiry`, [
+          ['Name', dto.name],
+          ['Email', email],
+          ['Phone', phone ?? ''],
+          ['Company', dto.company ?? ''],
+          ...fields.slice(1).map(([k, v]): [string, string] => [k, v ?? '']),
+        ]),
+        text: `New ${formLabel} enquiry from ${dto.name}. Email: ${email}, Phone: ${phone ?? 'N/A'}`,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Website enquiry email failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new InternalServerErrorException({
+        message: 'Form stored, but email failed to send.',
+        enquiryId: enquiry.id,
+      });
+    }
+
+    return {
+      status: 200,
+      message: 'Enquiry received',
+      enquiryId: enquiry.id,
+    };
+  }
+
   async submitCareerApplication(
     dto: CareerApplicationDto,
     resume?: Express.Multer.File,
@@ -303,10 +374,12 @@ export class PublicFormsService {
         experience: dto.experience.trim(),
         name,
         email: dto.email.trim().toLowerCase(),
-        phone: dto.phone.trim(),
+        phone: this.fullPhone(dto.countryCode, dto.phone) ?? dto.phone.trim(),
         location: dto.location.trim(),
         notice: dto.notice.trim(),
-        link: this.optional(dto.link),
+        currentCtc: dto.currentCtc,
+        expectedCtc: dto.expectedCtc,
+        link: this.optional(dto.profile) ?? this.optional(dto.link),
         source: this.optional(dto.source),
         resumeFileName: fileName,
         resumeSize: resume.size,
@@ -387,6 +460,99 @@ export class PublicFormsService {
     await transporter.sendMail({ from, ...data });
   }
 
+  /**
+   * Someone who already has an open lead and contacts again should land on
+   * that SAME lead, not spawn a second competing record — this is the "one
+   * active lead per email/phone" rule the DB enforces via partial unique
+   * indexes (see migration
+   * 20260910000000_add_lead_active_duplicate_unique_indexes). Without this
+   * check, a repeat public-form submission from an existing customer would
+   * crash with a unique-constraint error instead of attaching to their lead.
+   */
+  private async attachOrCreateLead(
+    tx: Prisma.TransactionClient,
+    input: {
+      email: string;
+      phone: string | null;
+      resubmissionSource: string;
+      details: Record<string, string | null>;
+      create: {
+        fullName: string;
+        company: string | null;
+        product?: string | null;
+        notes: string;
+      };
+    },
+  ) {
+    const existing = await tx.lead.findFirst({
+      where: {
+        archivedAt: null,
+        OR: [
+          { email: { equals: input.email, mode: 'insensitive' } },
+          ...(input.phone ? [{ phone: input.phone }] : []),
+        ],
+      },
+    });
+    if (existing) {
+      await tx.leadActivity.create({
+        data: {
+          leadId: existing.id,
+          type: LeadActivityType.UPDATED,
+          details: { source: input.resubmissionSource, ...input.details },
+        },
+      });
+      return existing;
+    }
+
+    return tx.lead.create({
+      data: {
+        ...input.create,
+        email: input.email,
+        phone: input.phone,
+        source: 'WEBSITE',
+        leadType: 'EXTERNAL',
+      },
+    });
+  }
+
+  /** Teams ping for sales and the acknowledgement email to the visitor. */
+  private async announceLead(lead: Lead, email: string) {
+    await this.teamsNotifications.notifyNewLead({
+      id: lead.id,
+      fullName: lead.fullName,
+      company: lead.company,
+      email: lead.email,
+      phone: lead.phone,
+      source: lead.source,
+      assignedToName: null,
+    });
+
+    await this.email.sendLeadAcknowledgementEmail({
+      leadId: lead.id,
+      toEmail: email,
+      clientName: lead.fullName,
+    });
+  }
+
+  /** "+91" + "98765 43210" -> "+91 98765 43210"; null when there is no number. */
+  private fullPhone(countryCode?: string, phone?: string) {
+    const number = phone?.trim();
+    if (!number) return null;
+    const code = countryCode?.trim().replace(/^\+/, '');
+    return code ? `+${code} ${number}` : number;
+  }
+
+  private tableEmailHtml(title: string, rows: Array<[string, string]>) {
+    const tableRows = rows
+      .filter(([, value]) => value)
+      .map(
+        ([label, value]) =>
+          `<tr><th align="left">${this.escape(label)}</th><td>${this.escape(value)}</td></tr>`,
+      )
+      .join('');
+    return `<html><body><h2 style="text-align:center">${this.escape(title)}</h2><table style="width:100%;border-collapse:collapse" border="1">${tableRows}</table></body></html>`;
+  }
+
   private hashOtp(email: string, otp: string) {
     const secret =
       this.config.get<string>('PUBLIC_OTP_HASH_SECRET') ??
@@ -444,12 +610,18 @@ export class PublicFormsService {
     phone: string;
     location: string;
     notice: string;
+    currentCtc: { toString(): string } | null;
+    expectedCtc: { toString(): string } | null;
     link: string | null;
     source: string | null;
   }) {
+    const lpa = (value: { toString(): string } | null) =>
+      value === null ? 'N/A' : `${value.toString()} LPA`;
     const rows: Array<[string, string]> = [
       ['Position', application.role],
       ['Experience', application.experience],
+      ['Current CTC', lpa(application.currentCtc)],
+      ['Expected CTC', lpa(application.expectedCtc)],
       ['Name', application.name],
       ['Email', application.email],
       ['Phone', application.phone],
