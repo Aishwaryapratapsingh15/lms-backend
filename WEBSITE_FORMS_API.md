@@ -113,7 +113,7 @@ a fresh one for every attempt, including a retry after an error.
 The API checks the token with Cloudflare after the rate limit and field validation, and
 before anything is stored. It accepts the submit only when Cloudflare says `success` and the
 token was issued on one of our site's domains: `eicetechnology.com`, `www.eicetechnology.com`,
-`newstaging.eicetechnology.com` or `developer.eicetechnology.com`, plus `localhost` outside
+`staging.eicetechnology.com` or `developer.eicetechnology.com`, plus `localhost` outside
 production. Tell the backend team before the website moves to another domain.
 
 The server env decides how strict it is:

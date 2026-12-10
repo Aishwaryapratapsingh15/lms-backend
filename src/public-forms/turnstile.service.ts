@@ -14,7 +14,7 @@ const TIMEOUT_MS = 5000;
 const DEFAULT_HOSTNAMES = [
   'eicetechnology.com',
   'www.eicetechnology.com',
-  'newstaging.eicetechnology.com',
+  'staging.eicetechnology.com',
   'developer.eicetechnology.com',
 ];
 
