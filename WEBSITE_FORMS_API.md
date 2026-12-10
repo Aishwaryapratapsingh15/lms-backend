@@ -140,6 +140,43 @@ A submit without a token gets `403`, as it will in production.
 | `500` (enquiry) | `"Form stored, but email failed to send."` | The thank-you message: the enquiry is saved and the lead exists. |
 | `500` (careers) | `"We could not send your application…"` | "Something went wrong, please try again." |
 
-Rate limits per IP: 10 enquiries and 5 job applications per 10 minutes.
+Rate limits: see the "Input validation, spam screening and rate limits" section below (5 per IP per 15 minutes across both forms, among others).
 
 Swagger, with a "Try it out" button for both endpoints: `<API URL>/api/docs`, under **Public Forms**.
+
+## Input validation, spam screening and rate limits
+
+Applies to `POST /public/forms/enquiry` and `POST /public/forms/careers`. Order of checks: IP/session
+rate limit, field validation, per-email limit, spam score, disposable-email check, Turnstile, email-domain
+DNS check, then storing and mailing.
+
+**Cleaning.** Every text field is trimmed, Unicode-normalised (NFC), and stripped of control and invisible
+characters. Messages keep their line breaks. Unexpected fields are rejected (400).
+
+**Fields.** `name` (max 80), `company` (max 120; required on every form except the contact page),
+`email` (max 254) use the exact patterns of the website's `src/lib/validity.ts`. `budget` must be one of the
+website's budget options and `formName` one of `contact`, `requirements`, `talk-to-expert`, `enquiry`
+(the budget list lives in `src/public-forms/protection/known-values.ts`; keep it in step with the website).
+`resume`: PDF/DOC/DOCX, at most 5 MB, checked on the server.
+
+**Email.** The domain must have MX (or A/AAAA) records, otherwise `400 "This email domain cannot receive email"`.
+A DNS timeout or error does not reject: the submission is accepted and held for review. Disposable providers
+are flagged (default) or rejected, set with `FORM_DISPOSABLE_EMAIL_MODE`.
+
+**Spam.** (Held enquiries are emailed to `FORM_REVIEW_TO`, or `PUBLIC_CONTACT_BCC` if unset.) Each submission gets a score and reasons (stored as `spamScore`, `spamReasons`). Clearly spam gets
+a generic `400`; borderline submissions are stored with `needsReview = true` and are **not** sent to the sales
+inbox, no lead is created, and no Teams message is posted. Admins list them with
+`GET /form-submissions/website-enquiries?needsReview=true` and `GET /form-submissions/job-applications?needsReview=true`.
+Thresholds and weights: `form-protection.config.ts`, env keys in `.env.example`.
+
+**Optional website fields.** Send a hidden `contactPreferenceNote` field (honeypot, must stay empty), `formStartedAt`
+(epoch ms when the form was shown) for the too-fast-fill check, and an `x-form-session` header (random id,
+8 to 64 chars `A-Za-z0-9_-`) for the per-session limit. The website sends the first two; the
+session check stays inactive until it sends the header.
+
+**Limits** (all shared across both forms; the website must show the `429` message): 5 per IP per 15 minutes,
+20 per IP per day, 3 per email per hour, 5 per session per 15 minutes, and 3 careers submits per IP per hour.
+A `429` carries a `Retry-After` header in seconds.
+
+**Enquiry email subject:** `<Service/Product>, <Budget> | <Company Name>` (line breaks removed, about 150
+characters at most; the form name stands in when there is no service or product).

@@ -4,6 +4,7 @@ import {
   Delete,
   Ip,
   Post,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -15,7 +16,11 @@ import {
   ApiOperation,
   ApiServiceUnavailableResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
+import { FormAbuseGuard, FormKind } from './protection/form-abuse.guard';
+import { FormProtectionService } from './protection/form-protection.service';
 import { TurnstileService } from './turnstile.service';
 import { CareerApplicationDto } from './dto/career-application.dto';
 import { ContactSubmissionDto } from './dto/contact-submission.dto';
@@ -27,6 +32,12 @@ import { RateLimit } from '../common/decorators/rate-limit.decorator';
 import { RateLimitGuard } from '../common/guards/rate-limit.guard';
 import { SkipCsrf } from '../common/decorators/skip-csrf.decorator';
 
+/** Either honeypot name counts; any non-empty value (even non-string) is a bot. */
+const honeypotValue = (...values: unknown[]) =>
+  values.find((v) => (typeof v === 'string' ? v.trim() !== '' : v != null)) as
+    | string
+    | undefined;
+
 const MAX_RESUME_SIZE = 5 * 1024 * 1024;
 
 @ApiTags('Public Forms')
@@ -37,6 +48,7 @@ export class PublicFormsController {
   constructor(
     private readonly publicFormsService: PublicFormsService,
     private readonly turnstile: TurnstileService,
+    private readonly protection: FormProtectionService,
   ) {}
 
   @Post(['public/forms/otp', 'otp.php'])
@@ -79,20 +91,46 @@ export class PublicFormsController {
   }
 
   @Post('public/forms/enquiry')
-  @RateLimit(10, 600)
+  @UseGuards(FormAbuseGuard)
+  @FormKind('enquiry')
   @ApiOperation({
     summary:
       'Submit any enquiry form of the new website (no OTP); creates or updates a lead',
   })
   @ApiForbiddenResponse({ description: 'Captcha check failed' })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit hit; see Retry-After' })
   @ApiServiceUnavailableResponse({ description: 'Captcha service unavailable' })
-  async submitEnquiry(@Body() dto: WebsiteEnquiryDto, @Ip() ip: string) {
+  async submitEnquiry(
+    @Body() dto: WebsiteEnquiryDto,
+    @Ip() ip: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // Cheap checks first, then the captcha, then the DNS lookup, then email.
+    let screening = await this.protection.screen(
+      'enquiry',
+      {
+        name: dto.name,
+        company: dto.company,
+        message: dto.message ?? dto.requirements,
+        email: dto.email,
+        honeypot: honeypotValue(dto.contactPreferenceNote),
+        startedAt: dto.formStartedAt,
+      },
+      { ip, res },
+    );
     await this.turnstile.verify('enquiry', dto.captchaToken, ip);
-    return this.publicFormsService.submitEnquiry(dto);
+    screening = await this.protection.verifyDomain(
+      'enquiry',
+      dto.email,
+      screening,
+      ip,
+    );
+    return this.publicFormsService.submitEnquiry(dto, screening);
   }
 
   @Post('public/forms/careers')
-  @RateLimit(5, 600)
+  @UseGuards(FormAbuseGuard)
+  @FormKind('careers')
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary: 'Submit a job application; the resume is emailed to HR (public)',
@@ -103,13 +141,37 @@ export class PublicFormsController {
     }),
   )
   @ApiForbiddenResponse({ description: 'Captcha check failed' })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit hit; see Retry-After' })
   @ApiServiceUnavailableResponse({ description: 'Captcha service unavailable' })
   async submitCareers(
     @Body() dto: CareerApplicationDto,
     @Ip() ip: string,
+    @Res({ passthrough: true }) res: Response,
     @UploadedFile() resume?: Express.Multer.File,
   ) {
+    // Resume type/size is checked before the captcha and DNS work.
+    this.publicFormsService.validateResume(resume);
+    let screening = await this.protection.screen(
+      'careers',
+      {
+        name: dto.name,
+        email: dto.email,
+        honeypot: honeypotValue(dto.contactPreferenceNote),
+        startedAt: dto.formStartedAt,
+      },
+      { ip, res },
+    );
     await this.turnstile.verify('careers', dto.captchaToken, ip);
-    return this.publicFormsService.submitCareerApplication(dto, resume);
+    screening = await this.protection.verifyDomain(
+      'careers',
+      dto.email,
+      screening,
+      ip,
+    );
+    return this.publicFormsService.submitCareerApplication(
+      dto,
+      resume,
+      screening,
+    );
   }
 }

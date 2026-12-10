@@ -25,6 +25,16 @@ import {
   WebsiteFormName,
 } from './dto/website-enquiry.dto';
 
+import {
+  CLEAN_SCREENING,
+  FormProtectionService,
+  Screening,
+} from './protection/form-protection.service';
+import { buildEnquirySubject } from './protection/subject.util';
+import { sanitizeHeaderValue } from './protection/text.util';
+
+const MAX_RESUME_BYTES = 5 * 1024 * 1024;
+
 const WEBSITE_FORM_LABELS: Record<WebsiteFormName, string> = {
   contact: 'Website contact',
   requirements: 'Home page requirements',
@@ -41,6 +51,7 @@ export class PublicFormsService {
     private readonly config: ConfigService,
     private readonly teamsNotifications: TeamsNotificationService,
     private readonly email: EmailService,
+    private readonly protection: FormProtectionService,
   ) {}
 
   async sendOtp(dto: SendOtpDto) {
@@ -255,7 +266,10 @@ export class PublicFormsService {
   }
 
   /** Any enquiry form on the new website. No OTP: the lead is created at once. */
-  async submitEnquiry(dto: WebsiteEnquiryDto) {
+  async submitEnquiry(
+    dto: WebsiteEnquiryDto,
+    screening: Screening = CLEAN_SCREENING,
+  ) {
     const email = dto.email.toLowerCase();
     const phone = this.fullPhone(dto.countryCode, dto.phone);
     const formLabel = WEBSITE_FORM_LABELS[dto.formName];
@@ -275,6 +289,54 @@ export class PublicFormsService {
       ['Currency', dto.currency],
       ['Message', message],
     ];
+
+    const screeningData = {
+      needsReview: screening.needsReview,
+      spamScore: screening.score,
+      spamReasons: screening.reasons,
+    };
+
+    // Doubtful submissions are stored for the team to look at, but they do not
+    // become leads, ping Teams or reach the sales inbox.
+    if (screening.needsReview) {
+      const held = await this.prisma.websiteEnquiry.create({
+        data: {
+          formName: dto.formName,
+          name: dto.name,
+          email,
+          phone,
+          company: dto.company,
+          lookingFor,
+          service: dto.service,
+          product: dto.product,
+          industry: dto.industry,
+          projectType: dto.projectType,
+          location: dto.location,
+          timeline,
+          budget: dto.budget,
+          currency: dto.currency,
+          message,
+          ...screeningData,
+        },
+      });
+      await this.notifyReviewers(
+        `[REVIEW] ${buildEnquirySubject({ ...dto, formName: formLabel })}`,
+        this.tableEmailHtml(`Enquiry held for review (${formLabel})`, [
+          ['Name', dto.name],
+          ['Email', email],
+          ['Company', dto.company ?? ''],
+          ['Spam score', String(screening.score)],
+          ['Reasons', screening.reasons.join(', ')],
+          ['Message', message ?? ''],
+        ]),
+        `Enquiry ${held.id} held for review. Score ${screening.score}: ${screening.reasons.join(', ')}`,
+      );
+      return {
+        status: 200,
+        message: 'Enquiry received',
+        enquiryId: held.id,
+      };
+    }
 
     const { enquiry, lead } = await this.prisma.$transaction(async (tx) => {
       const lead = await this.attachOrCreateLead(tx, {
@@ -309,6 +371,7 @@ export class PublicFormsService {
           currency: dto.currency,
           message,
           leadId: lead.id,
+          ...screeningData,
         },
       });
       return { enquiry, lead };
@@ -327,7 +390,7 @@ export class PublicFormsService {
           'uma.tripathi@eicetechnology.com,ankit.rawat@eicetechnology.com',
         ),
         replyTo: email,
-        subject: `New ${formLabel} enquiry from ${dto.name}`,
+        subject: buildEnquirySubject({ ...dto, formName: formLabel }),
         html: this.tableEmailHtml(`New ${formLabel} enquiry`, [
           ['Name', dto.name],
           ['Email', email],
@@ -354,18 +417,81 @@ export class PublicFormsService {
     };
   }
 
-  async submitCareerApplication(
-    dto: CareerApplicationDto,
-    resume?: Express.Multer.File,
-  ) {
+  /** Server-side resume checks: present, not empty, PDF/Word, within size. */
+  validateResume(resume?: Express.Multer.File): string {
     if (!resume?.size) {
-      throw new BadRequestException('Resume is required');
+      throw new BadRequestException({ message: ['Resume is required'] });
+    }
+    if (resume.size > MAX_RESUME_BYTES) {
+      throw new BadRequestException({
+        message: ['Resume must be 5 MB or smaller'],
+      });
     }
     const fileName = sanitizeFilename(resume.originalname);
     if (!/\.(pdf|docx?)$/i.test(fileName)) {
-      throw new BadRequestException('Resume must be a PDF or Word file');
+      throw new BadRequestException({
+        message: ['Resume must be a PDF or Word file'],
+      });
     }
     assertSafeAttachment(fileName, resume.buffer);
+    return fileName;
+  }
+
+  /** Mail to the review inbox only (never the sales inbox). Failures are logged. */
+  private async notifyReviewers(
+    subject: string,
+    html: string,
+    text: string,
+    attachments?: Array<{ filename: string; content: Buffer }>,
+    fallbackTo?: string[],
+  ) {
+    const to = this.protection.cfg.reviewTo.length
+      ? this.protection.cfg.reviewTo
+      : (fallbackTo ?? []);
+    if (!to.length) {
+      this.logger.warn(
+        'Submission held for review; FORM_REVIEW_TO is not set so no email was sent',
+      );
+      return;
+    }
+    try {
+      await this.sendMail({
+        to,
+        subject: sanitizeHeaderValue(subject),
+        html,
+        text,
+        attachments,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Review email failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  listWebsiteEnquiries(needsReview?: boolean) {
+    return this.prisma.websiteEnquiry.findMany({
+      where: needsReview === undefined ? {} : { needsReview },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  listJobApplications(needsReview?: boolean) {
+    return this.prisma.jobApplication.findMany({
+      where: needsReview === undefined ? {} : { needsReview },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  async submitCareerApplication(
+    dto: CareerApplicationDto,
+    resume?: Express.Multer.File,
+    screening: Screening = CLEAN_SCREENING,
+  ) {
+    const fileName = this.validateResume(resume);
+    resume = resume!;
 
     const name = dto.name.trim();
     const application = await this.prisma.jobApplication.create({
@@ -383,18 +509,37 @@ export class PublicFormsService {
         source: this.optional(dto.source),
         resumeFileName: fileName,
         resumeSize: resume.size,
+        needsReview: screening.needsReview,
+        spamScore: screening.score,
+        spamReasons: screening.reasons,
       },
     });
 
+    const subject = sanitizeHeaderValue(
+      `Job application: ${application.role} - ${name}`,
+    );
+    const attachments = [{ filename: fileName, content: resume.buffer }];
+
     try {
-      await this.sendMail({
-        to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
-        replyTo: application.email,
-        subject: `Job application: ${application.role} - ${name}`,
-        html: this.careerEmailHtml(application),
-        text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}`,
-        attachments: [{ filename: fileName, content: resume.buffer }],
-      });
+      if (screening.needsReview) {
+        // Not for HR's normal inbox. The resume is only in memory, so it goes
+        // to the review inbox (or HR, clearly marked, if none is configured).
+        await this.sendReviewApplication(
+          `[REVIEW] ${subject}`,
+          application,
+          screening,
+          attachments,
+        );
+      } else {
+        await this.sendMail({
+          to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
+          replyTo: application.email,
+          subject,
+          html: this.careerEmailHtml(application),
+          text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}`,
+          attachments,
+        });
+      }
     } catch (error) {
       // The resume is only ever held in memory, so if HR never got it the
       // row is useless. Drop it and fail so the applicant can retry.
@@ -423,6 +568,26 @@ export class PublicFormsService {
       message: 'Application received',
       applicationId: application.id,
     };
+  }
+
+  private async sendReviewApplication(
+    subject: string,
+    application: { email: string } & Parameters<
+      PublicFormsService['careerEmailHtml']
+    >[0],
+    screening: Screening,
+    attachments: Array<{ filename: string; content: Buffer }>,
+  ) {
+    const to = this.protection.cfg.reviewTo.length
+      ? this.protection.cfg.reviewTo
+      : this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM');
+    await this.sendMail({
+      to,
+      subject,
+      html: `<p><strong>Held for review.</strong> Score ${screening.score}: ${this.escape(screening.reasons.join(', '))}</p>${this.careerEmailHtml(application)}`,
+      text: `Application held for review. Score ${screening.score}: ${screening.reasons.join(', ')}`,
+      attachments,
+    });
   }
 
   listGeneralEnquiries() {

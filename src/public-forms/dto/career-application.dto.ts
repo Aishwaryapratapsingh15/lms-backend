@@ -1,9 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  IsEmail,
+  Allow,
   IsIn,
-  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
@@ -14,51 +13,52 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
+import { CleanLine } from '../protection/text.util';
+import {
+  EmailAddress,
+  PersonName,
+  RequiredLine,
+} from '../protection/validators';
 
 // Text fields of the website careers form (multipart/form-data). The resume
 // itself arrives as the `resume` file part, not as a body field. The global
 // ValidationPipe is forbidNonWhitelisted, so every field the page posts must
-// be listed here.
+// be listed here. Every text field is cleaned first (Unicode NFC, control
+// characters removed, trimmed).
 export class CareerApplicationDto {
   @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(200)
+  @CleanLine()
+  @RequiredLine(200)
   role!: string;
 
   @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(100)
+  @CleanLine()
+  @RequiredLine(100)
   experience!: string;
 
-  @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(200)
+  @ApiProperty({ description: 'Letters, spaces . \' - ; 2 to 80 characters' })
+  @CleanLine()
+  @PersonName()
   name!: string;
 
-  @ApiProperty()
-  @IsEmail()
-  @MaxLength(320)
+  @ApiProperty({ description: 'Up to 254 characters; the domain must be able to receive mail' })
+  @CleanLine()
+  @EmailAddress()
   email!: string;
 
   @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(50)
+  @CleanLine()
+  @RequiredLine(50)
   phone!: string;
 
   @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(200)
+  @CleanLine()
+  @RequiredLine(200)
   location!: string;
 
   @ApiProperty()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(100)
+  @CleanLine()
+  @RequiredLine(100)
   notice!: string;
 
   @ApiProperty({ required: false, example: '+91' })
@@ -115,6 +115,24 @@ export class CareerApplicationDto {
   @IsString()
   @MaxLength(100)
   source?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Honeypot: a hidden input real visitors never fill. Send it empty; any value gets the submission rejected.',
+  })
+  @Allow()
+  contactPreferenceNote?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'When the visitor opened the form (epoch milliseconds or ISO date). A form sent within seconds is treated as a bot.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  formStartedAt?: string;
 
   @ApiProperty({ type: 'string', format: 'binary', description: 'PDF/DOC/DOCX, max 5 MB' })
   resume?: unknown;

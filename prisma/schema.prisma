@@ -360,9 +360,13 @@ model JobApplication {
   resumeFileName String
   resumeSize     Int
   emailSentAt    DateTime?
+  needsReview    Boolean   @default(false)
+  spamScore      Int?
+  spamReasons    String[]  @default([])
   createdAt      DateTime  @default(now())
 
   @@index([createdAt])
+  @@index([needsReview, createdAt])
   @@map("job_applications")
 }
 
@@ -386,9 +390,13 @@ model WebsiteEnquiry {
   currency    String?
   message     String?
   leadId      String?
+  needsReview Boolean  @default(false)
+  spamScore   Int?
+  spamReasons String[] @default([])
   createdAt   DateTime @default(now())
 
   @@index([createdAt])
+  @@index([needsReview, createdAt])
   @@map("website_enquiries")
 }
 
