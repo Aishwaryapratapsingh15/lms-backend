@@ -53,6 +53,8 @@ async function bootstrap() {
         // the LMS app itself and is restricted + credentialed.
         origin: isPublicForm ? true : allowedOrigins,
         credentials: !isPublicForm,
+        // The website reads Retry-After from a 429 to tell visitors when to retry.
+        exposedHeaders: ['Retry-After'],
       });
     },
   );

@@ -111,7 +111,7 @@ export class PublicFormsController {
       {
         name: dto.name,
         company: dto.company,
-        message: dto.message ?? dto.requirements,
+        message: [dto.message, dto.requirements].filter(Boolean).join('\n'),
         email: dto.email,
         honeypot: honeypotValue(dto.contactPreferenceNote),
         startedAt: dto.formStartedAt,

@@ -1,4 +1,13 @@
-import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -42,6 +51,16 @@ export class FormSubmissionsController {
     return this.publicFormsService.listWebsiteEnquiries(
       parseReview(needsReview),
     );
+  }
+
+  @Post('website-enquiries/:id/release')
+  @Roles('SUPER_ADMIN', 'ADMIN')
+  @ApiOperation({
+    summary:
+      'Release an enquiry held by spam screening: creates/attaches the lead and sends the normal sales email',
+  })
+  releaseEnquiry(@Param('id', ParseUUIDPipe) id: string) {
+    return this.publicFormsService.releaseEnquiry(id);
   }
 
   @Get('job-applications')

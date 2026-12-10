@@ -9,7 +9,10 @@ import {
   isValidName,
 } from '../protection/validators';
 
-const WEBSITE_VALIDITY = 'C:/eicegit/eicetech_latest_site/src/lib/validity.ts';
+// On CI set WEBSITE_VALIDITY_PATH to the website's src/lib/validity.ts to enforce parity.
+const WEBSITE_VALIDITY =
+  process.env.WEBSITE_VALIDITY_PATH ??
+  'C:/eicegit/eicetech_latest_site/src/lib/validity.ts';
 
 describe('name', () => {
   it.each(['Asha Rao', 'José Álvarez', '李明', 'Li', "O'Brien-Smith", 'Dr. Ng', 'Анна Иванова', 'अमित कुमार'])(

@@ -167,6 +167,7 @@ are flagged (default) or rejected, set with `FORM_DISPOSABLE_EMAIL_MODE`.
 a generic `400`; borderline submissions are stored with `needsReview = true` and are **not** sent to the sales
 inbox, no lead is created, and no Teams message is posted. Admins list them with
 `GET /form-submissions/website-enquiries?needsReview=true` and `GET /form-submissions/job-applications?needsReview=true`.
+`POST /form-submissions/website-enquiries/:id/release` (admin) approves a held enquiry: it creates or attaches the lead, posts to Teams, sends the acknowledgement and the normal sales email, and clears `needsReview`. Held job applications have no release action: the resume is only in the review email, so forward it to HR by hand.
 Thresholds and weights: `form-protection.config.ts`, env keys in `.env.example`.
 
 **Optional website fields.** Send a hidden `contactPreferenceNote` field (honeypot, must stay empty), `formStartedAt`

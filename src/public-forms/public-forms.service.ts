@@ -5,6 +5,7 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
@@ -330,6 +331,12 @@ export class PublicFormsService {
           ['Message', message ?? ''],
         ]),
         `Enquiry ${held.id} held for review. Score ${screening.score}: ${screening.reasons.join(', ')}`,
+        undefined,
+        // Not the main sales list: the BCC list, so a held enquiry is never silent.
+        this.recipientList(
+          'PUBLIC_CONTACT_BCC',
+          'uma.tripathi@eicetechnology.com,ankit.rawat@eicetechnology.com',
+        ),
       );
       return {
         status: 200,
@@ -415,6 +422,102 @@ export class PublicFormsService {
       message: 'Enquiry received',
       enquiryId: enquiry.id,
     };
+  }
+
+  /**
+   * An admin has looked at a held enquiry and decided it is real: it now gets
+   * the normal treatment (lead created or attached, Teams, acknowledgement and
+   * the sales email), exactly as if it had passed screening.
+   */
+  async releaseEnquiry(id: string) {
+    const held = await this.prisma.websiteEnquiry.findUnique({ where: { id } });
+    if (!held) throw new NotFoundException('Enquiry not found');
+    if (!held.needsReview) {
+      throw new BadRequestException({
+        message: ['This enquiry is not held for review'],
+      });
+    }
+
+    const formLabel =
+      WEBSITE_FORM_LABELS[held.formName as WebsiteFormName] ?? held.formName;
+    const fields: Array<[string, string | undefined]> = [
+      ['Form', formLabel],
+      ['Looking for', held.lookingFor ?? undefined],
+      ['Service', held.service ?? undefined],
+      ['Product', held.product ?? undefined],
+      ['Industry', held.industry ?? undefined],
+      ['Project type', held.projectType ?? undefined],
+      ['Location', held.location ?? undefined],
+      ['Timeline', held.timeline ?? undefined],
+      ['Budget', held.budget ?? undefined],
+      ['Currency', held.currency ?? undefined],
+      ['Message', held.message ?? undefined],
+    ];
+
+    const lead = await this.prisma.$transaction(async (tx) => {
+      const lead = await this.attachOrCreateLead(tx, {
+        email: held.email,
+        phone: held.phone,
+        resubmissionSource: `website-${held.formName}-resubmission`,
+        details: Object.fromEntries(
+          fields.filter(([, value]) => value).map(([k, v]) => [k, v!]),
+        ),
+        create: {
+          fullName: held.name,
+          company: held.company ?? null,
+          product: held.product ?? held.service ?? null,
+          notes: this.leadNotes(fields),
+        },
+      });
+      // updateMany with the flag in the filter: two admins releasing at once
+      // cannot both win.
+      const { count } = await tx.websiteEnquiry.updateMany({
+        where: { id, needsReview: true },
+        data: { needsReview: false, leadId: lead.id },
+      });
+      if (count === 0) {
+        throw new BadRequestException({
+          message: ['This enquiry is not held for review'],
+        });
+      }
+      return lead;
+    });
+
+    await this.announceLead(lead, held.email);
+
+    try {
+      await this.sendMail({
+        to: this.recipientList(
+          'PUBLIC_CONTACT_TO',
+          'rahul.singh@eicetechnology.com,sameer.parashar@eicetechnology.com,amit.srivastava@eicetechnology.com',
+        ),
+        bcc: this.recipientList(
+          'PUBLIC_CONTACT_BCC',
+          'uma.tripathi@eicetechnology.com,ankit.rawat@eicetechnology.com',
+        ),
+        replyTo: held.email,
+        subject: buildEnquirySubject({ ...held, formName: formLabel }),
+        html: this.tableEmailHtml(`New ${formLabel} enquiry`, [
+          ['Name', held.name],
+          ['Email', held.email],
+          ['Phone', held.phone ?? ''],
+          ['Company', held.company ?? ''],
+          ...fields.slice(1).map(([k, v]): [string, string] => [k, v ?? '']),
+        ]),
+        text: `New ${formLabel} enquiry from ${held.name}. Email: ${held.email}, Phone: ${held.phone ?? 'N/A'}`,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Released enquiry email failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new InternalServerErrorException({
+        message: 'Enquiry released and lead created, but email failed to send.',
+        enquiryId: id,
+        leadId: lead.id,
+      });
+    }
+
+    return { status: 200, message: 'Enquiry released', enquiryId: id, leadId: lead.id };
   }
 
   /** Server-side resume checks: present, not empty, PDF/Word, within size. */
