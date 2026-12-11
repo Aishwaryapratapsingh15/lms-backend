@@ -23,6 +23,8 @@ describe('genuine submissions are accepted', () => {
     ['short company', { company: '3M' }],
     ['IBM', { company: 'IBM' }],
     ['Indic name', { name: 'अमित कुमार' }],
+    ['message "testing"', { message: 'testing' }],
+    ['one-word message', { message: 'Hello' }],
     ['digits in email', { email: 'priya12345@gmail.com' }],
     ['numeric email', { email: '9876543210@example.com' }],
     ['punctuation message', { message: 'Thanks!!!! Please call us back....' }],

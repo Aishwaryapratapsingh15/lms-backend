@@ -96,7 +96,7 @@ export class FormProtectionService {
     }
 
     if (needsReview) {
-      this.log('held for review', form, spam.score, reasons, input.email, ctx.ip);
+      this.log('flagged, sent to sales', form, spam.score, reasons, input.email, ctx.ip);
     }
     return { needsReview, score: spam.score, reasons };
   }
@@ -118,7 +118,7 @@ export class FormProtectionService {
     }
     if (status === 'unverified') {
       const reasons = [...screening.reasons, 'dns_unverified'];
-      this.log('held for review', form, screening.score, reasons, email, ip);
+      this.log('flagged, sent to sales', form, screening.score, reasons, email, ip);
       return { ...screening, needsReview: true, reasons };
     }
     return screening;

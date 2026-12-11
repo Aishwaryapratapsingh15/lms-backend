@@ -286,15 +286,7 @@ export function evaluateSpam(
     if (tokens(message).some((token) => looksRandom(token, cfg))) {
       hits.push([W.randomText, 'random_text:message']);
     }
-    if (FILLERS.has(alnum(message))) hits.push([W.fillerMessage, 'filler:message']);
     gibberish(hits);
-    // Length and word count only mean something in space-separated scripts.
-    if (/^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u.test(message)) {
-      if (message.length < cfg.minMessageLength) add(W.shortMessage, 'short_message');
-      if (message.split(/\s+/).filter(Boolean).length === 1) {
-        add(W.oneWordMessage, 'one_word_message');
-      }
-    }
   }
 
   return { score, reasons, honeypot: false };

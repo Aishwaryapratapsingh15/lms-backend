@@ -292,58 +292,12 @@ export class PublicFormsService {
     ];
 
     const screeningData = {
-      needsReview: screening.needsReview,
+      // Suspicious-but-not-spam submissions go straight to sales; the score is
+      // only kept for the record.
+      needsReview: false,
       spamScore: screening.score,
       spamReasons: screening.reasons,
     };
-
-    // Doubtful submissions are stored for the team to look at, but they do not
-    // become leads, ping Teams or reach the sales inbox.
-    if (screening.needsReview) {
-      const held = await this.prisma.websiteEnquiry.create({
-        data: {
-          formName: dto.formName,
-          name: dto.name,
-          email,
-          phone,
-          company: dto.company,
-          lookingFor,
-          service: dto.service,
-          product: dto.product,
-          industry: dto.industry,
-          projectType: dto.projectType,
-          location: dto.location,
-          timeline,
-          budget: dto.budget,
-          currency: dto.currency,
-          message,
-          ...screeningData,
-        },
-      });
-      await this.notifyReviewers(
-        `[REVIEW] ${buildEnquirySubject({ ...dto, formName: formLabel })}`,
-        this.tableEmailHtml(`Enquiry held for review (${formLabel})`, [
-          ['Name', dto.name],
-          ['Email', email],
-          ['Company', dto.company ?? ''],
-          ['Spam score', String(screening.score)],
-          ['Reasons', screening.reasons.join(', ')],
-          ['Message', message ?? ''],
-        ]),
-        `Enquiry ${held.id} held for review. Score ${screening.score}: ${screening.reasons.join(', ')}`,
-        undefined,
-        // Not the main sales list: the BCC list, so a held enquiry is never silent.
-        this.recipientList(
-          'PUBLIC_CONTACT_BCC',
-          'uma.tripathi@eicetechnology.com,ankit.rawat@eicetechnology.com',
-        ),
-      );
-      return {
-        status: 200,
-        message: 'Enquiry received',
-        enquiryId: held.id,
-      };
-    }
 
     const { enquiry, lead } = await this.prisma.$transaction(async (tx) => {
       const lead = await this.attachOrCreateLead(tx, {
@@ -540,38 +494,6 @@ export class PublicFormsService {
     return fileName;
   }
 
-  /** Mail to the review inbox only (never the sales inbox). Failures are logged. */
-  private async notifyReviewers(
-    subject: string,
-    html: string,
-    text: string,
-    attachments?: Array<{ filename: string; content: Buffer }>,
-    fallbackTo?: string[],
-  ) {
-    const to = this.protection.cfg.reviewTo.length
-      ? this.protection.cfg.reviewTo
-      : (fallbackTo ?? []);
-    if (!to.length) {
-      this.logger.warn(
-        'Submission held for review; FORM_REVIEW_TO is not set so no email was sent',
-      );
-      return;
-    }
-    try {
-      await this.sendMail({
-        to,
-        subject: sanitizeHeaderValue(subject),
-        html,
-        text,
-        attachments,
-      });
-    } catch (error) {
-      this.logger.error(
-        `Review email failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
   listWebsiteEnquiries(needsReview?: boolean) {
     return this.prisma.websiteEnquiry.findMany({
       where: needsReview === undefined ? {} : { needsReview },
@@ -612,7 +534,7 @@ export class PublicFormsService {
         source: this.optional(dto.source),
         resumeFileName: fileName,
         resumeSize: resume.size,
-        needsReview: screening.needsReview,
+        needsReview: false,
         spamScore: screening.score,
         spamReasons: screening.reasons,
       },
@@ -624,25 +546,14 @@ export class PublicFormsService {
     const attachments = [{ filename: fileName, content: resume.buffer }];
 
     try {
-      if (screening.needsReview) {
-        // Not for HR's normal inbox. The resume is only in memory, so it goes
-        // to the review inbox (or HR, clearly marked, if none is configured).
-        await this.sendReviewApplication(
-          `[REVIEW] ${subject}`,
-          application,
-          screening,
-          attachments,
-        );
-      } else {
-        await this.sendMail({
-          to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
-          replyTo: application.email,
-          subject,
-          html: this.careerEmailHtml(application),
-          text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}`,
-          attachments,
-        });
-      }
+      await this.sendMail({
+        to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
+        replyTo: application.email,
+        subject,
+        html: this.careerEmailHtml(application),
+        text: `Job application for ${application.role} from ${name}. Email: ${application.email}, Phone: ${application.phone}, Experience: ${application.experience}`,
+        attachments,
+      });
     } catch (error) {
       // The resume is only ever held in memory, so if HR never got it the
       // row is useless. Drop it and fail so the applicant can retry.
@@ -671,26 +582,6 @@ export class PublicFormsService {
       message: 'Application received',
       applicationId: application.id,
     };
-  }
-
-  private async sendReviewApplication(
-    subject: string,
-    application: { email: string } & Parameters<
-      PublicFormsService['careerEmailHtml']
-    >[0],
-    screening: Screening,
-    attachments: Array<{ filename: string; content: Buffer }>,
-  ) {
-    const to = this.protection.cfg.reviewTo.length
-      ? this.protection.cfg.reviewTo
-      : this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM');
-    await this.sendMail({
-      to,
-      subject,
-      html: `<p><strong>Held for review.</strong> Score ${screening.score}: ${this.escape(screening.reasons.join(', '))}</p>${this.careerEmailHtml(application)}`,
-      text: `Application held for review. Score ${screening.score}: ${screening.reasons.join(', ')}`,
-      attachments,
-    });
   }
 
   listGeneralEnquiries() {

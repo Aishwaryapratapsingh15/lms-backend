@@ -160,14 +160,10 @@ website's budget options and `formName` one of `contact`, `requirements`, `talk-
 `resume`: PDF/DOC/DOCX, at most 5 MB, checked on the server.
 
 **Email.** The domain must have MX (or A/AAAA) records, otherwise `400 "This email domain cannot receive email"`.
-A DNS timeout or error does not reject: the submission is accepted and held for review. Disposable providers
-are flagged (default) or rejected, set with `FORM_DISPOSABLE_EMAIL_MODE`.
+A DNS timeout or error does not reject: the submission is accepted and goes to sales as usual. Disposable providers
+are accepted (default) or rejected, set with `FORM_DISPOSABLE_EMAIL_MODE`.
 
-**Spam.** (Held enquiries are emailed to `FORM_REVIEW_TO`, or `PUBLIC_CONTACT_BCC` if unset.) Each submission gets a score and reasons (stored as `spamScore`, `spamReasons`). Clearly spam gets
-a generic `400`; borderline submissions are stored with `needsReview = true` and are **not** sent to the sales
-inbox, no lead is created, and no Teams message is posted. Admins list them with
-`GET /form-submissions/website-enquiries?needsReview=true` and `GET /form-submissions/job-applications?needsReview=true`.
-`POST /form-submissions/website-enquiries/:id/release` (admin) approves a held enquiry: it creates or attaches the lead, posts to Teams, sends the acknowledgement and the normal sales email, and clears `needsReview`. Held job applications have no release action: the resume is only in the review email, so forward it to HR by hand.
+**Spam.** Each submission gets a score and reasons (stored as `spamScore`, `spamReasons`, for the record only). Clearly spam (score at or above `FORM_SPAM_REJECT_SCORE`) gets a generic `400`; everything else goes straight to sales (or HR for careers) as a normal submission. Nothing is held back. Enquiries held by earlier versions can still be listed with `GET /form-submissions/website-enquiries?needsReview=true` and approved with `POST /form-submissions/website-enquiries/:id/release`.
 Thresholds and weights: `form-protection.config.ts`, env keys in `.env.example`.
 
 **Optional website fields.** Send a hidden `contactPreferenceNote` field (honeypot, must stay empty), `formStartedAt`
