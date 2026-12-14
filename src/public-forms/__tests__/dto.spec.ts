@@ -42,6 +42,17 @@ describe('enquiry DTO', () => {
     expect(m.filter((x) => /email/i.test(x))).toHaveLength(1);
     expect(m.join()).not.toMatch(/1234|bob/);
   });
+  it('rejects names that are not real names, on both forms, without echoing them', async () => {
+    for (const name of ['qwrtp', 'xyzxc', 'abcd', 'bcdfg']) {
+      const m = await messages(WebsiteEnquiryDto, { ...enquiry, name });
+      expect(m).toHaveLength(1);
+      expect(m[0]).toMatch(/real name/);
+      expect(m.join()).not.toContain(name);
+    }
+    for (const name of ['Shreya Krishnan', 'Christopher Nolan', 'Dhruv Bhatt']) {
+      expect(await messages(WebsiteEnquiryDto, { ...enquiry, name })).toHaveLength(0);
+    }
+  });
   it('enforces max lengths', async () => {
     expect((await messages(WebsiteEnquiryDto, { ...enquiry, name: 'a'.repeat(81) })).length).toBe(1);
     expect((await messages(WebsiteEnquiryDto, { ...enquiry, company: 'a'.repeat(121) })).length).toBe(1);

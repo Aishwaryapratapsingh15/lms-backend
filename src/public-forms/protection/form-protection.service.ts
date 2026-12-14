@@ -41,7 +41,8 @@ export const UNDELIVERABLE_EMAIL_MESSAGE =
  *   verifyDomain()  DNS lookup of the email domain (run after the captcha, so
  *                   bots must solve it before they can make us do DNS work)
  * Rejections are 400 { message: [...] } (429 for the limit); submissions that
- * only look doubtful come back with needsReview set. Each decision is logged
+ * only look doubtful are accepted and sent on as normal (needsReview marks them
+ * in the log only; nothing is held back). Each decision is logged
  * with the email and IP masked and no message text.
  */
 @Injectable()
@@ -103,7 +104,7 @@ export class FormProtectionService {
 
   /**
    * The email domain must be able to receive mail. A DNS timeout or error does
-   * not reject: the submission is accepted and flagged for review instead.
+   * not reject: the submission is accepted and only logged as flagged.
    */
   async verifyDomain(
     form: FormKindName,

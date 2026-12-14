@@ -28,7 +28,6 @@ import {
 
 import {
   CLEAN_SCREENING,
-  FormProtectionService,
   Screening,
 } from './protection/form-protection.service';
 import { buildEnquirySubject } from './protection/subject.util';
@@ -52,7 +51,6 @@ export class PublicFormsService {
     private readonly config: ConfigService,
     private readonly teamsNotifications: TeamsNotificationService,
     private readonly email: EmailService,
-    private readonly protection: FormProtectionService,
   ) {}
 
   async sendOtp(dto: SendOtpDto) {

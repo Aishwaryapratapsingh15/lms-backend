@@ -68,12 +68,84 @@ function textRule({ re, max, rule }: TextRule) {
 export const RequiredLine = (max: number) =>
   textRule({ re: /^[^\r\n]+$/u, max, rule: 'is invalid' });
 
-/** A person's name: required, max 80. */
+const NAME_PATTERN_RULE =
+  'must have at least 2 letters and use only letters, spaces, dots, apostrophes and hyphens';
+const NAME_REAL_RULE =
+  'does not look like a real name (every name needs vowels, and cannot start with 3 consonants or use sequences like abc/xyz)';
+
+// Letter pairs/triples that sound as one consonant: Shreya, Christopher, Dhruv, Schmidt.
+const CONSONANT_UNITS = /sch|sh|ch|th|kh|gh|ph|dh|bh|jh|wh|zh|ck|ng/g;
+// 3-consonant starts that are genuine English/European names: Strauss, Spring, Scribner.
+const ALLOWED_TRIPLE_START = /^(?:str|spr|spl|scr|skr|spy)/;
+
+const foldLatin = (word: string) =>
+  word
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase();
+
+function hasAlphabetRun(word: string, length = 3): boolean {
+  for (let i = 0; i + length <= word.length; i++) {
+    let up = true;
+    let down = true;
+    for (let j = 1; j < length; j++) {
+      const d = word.charCodeAt(i + j) - word.charCodeAt(i + j - 1);
+      if (d !== 1) up = false;
+      if (d !== -1) down = false;
+    }
+    if (up || down) return true;
+  }
+  return false;
+}
+
+/**
+ * Is this word plausible as (part of) a person's name? Only Latin-script words
+ * are judged; other scripts pass. Rejects: no vowel (y counts), 3 consonants at
+ * the start (unless a known cluster like "str"), 5+ consonants in a row, and
+ * 3 alphabet-order letters (abc, xyz, zyx). Sh/ch/th/dh... count as one sound.
+ */
+export function isPlausibleNameWord(raw: string): boolean {
+  const word = foldLatin(raw).replace(/[^a-z]/g, '');
+  if (word.length < 3 || word.length !== foldLatin(raw).replace(/[^\p{L}]/gu, '').length) {
+    return true; // initials, "Ng", or non-Latin letters: nothing to judge
+  }
+  if (!/[aeiouy]/.test(word)) return false;
+  if (hasAlphabetRun(word)) return false;
+  const collapsed = word.replace(CONSONANT_UNITS, 'k');
+  if (/^[^aeiouy]{3}/.test(collapsed) && !ALLOWED_TRIPLE_START.test(word)) return false;
+  if (/[^aeiouy]{5}/.test(collapsed)) return false;
+  return true;
+}
+
+export function isPlausibleName(value: string): boolean {
+  const words = value.split(/[\s.'\-]+/).filter(Boolean);
+  const latin = words.filter((w) => /^[a-z]+$/.test(foldLatin(w)));
+  // A Latin name with no vowel at all (even two-letter words) is not a name.
+  if (latin.length === words.length && !/[aeiouy]/.test(foldLatin(value))) return false;
+  return words.every(isPlausibleNameWord);
+}
+
+/** A person's name: required, max 80, and must look like a real name. */
 export const PersonName = () =>
-  textRule({
-    re: NAME_RE,
-    max: NAME_MAX_LENGTH,
-    rule: 'must have at least 2 letters and use only letters, spaces, dots, apostrophes and hyphens',
+  ValidateBy({
+    name: 'personName',
+    validator: {
+      validate: (value: unknown) =>
+        typeof value === 'string' &&
+        value.length <= NAME_MAX_LENGTH &&
+        NAME_RE.test(value) &&
+        isPlausibleName(value),
+      defaultMessage: ({ property, value }: ValidationArguments) => {
+        if (value === undefined || value === null || value === '') {
+          return `${property} is required`;
+        }
+        if (typeof value !== 'string') return `${property} must be a string`;
+        if (value.length > NAME_MAX_LENGTH) {
+          return `${property} must be at most ${NAME_MAX_LENGTH} characters`;
+        }
+        return `${property} ${NAME_RE.test(value) ? NAME_REAL_RULE : NAME_PATTERN_RULE}`;
+      },
+    },
   });
 
 /** A company name: max 120. Pair with IsOptional/ValidateIf where it is not always required. */

@@ -24,7 +24,7 @@ function make(row: unknown, updated = 1) {
   const teams = { notifyNewLead: jest.fn<(...a: any[]) => Promise<any>>().mockResolvedValue(undefined) };
   const email = { sendLeadAcknowledgementEmail: jest.fn<(...a: any[]) => Promise<any>>().mockResolvedValue(undefined) };
   const config = { get: () => undefined };
-  const svc: any = new PublicFormsService(prisma as never, config as never, teams as never, email as never, { cfg: { reviewTo: [] } } as never);
+  const svc: any = new PublicFormsService(prisma as never, config as never, teams as never, email as never);
   svc.attachOrCreateLead = jest.fn<(...a: any[]) => Promise<any>>().mockResolvedValue({ id: 'lead-1', fullName: 'Asha Rao', company: 'asdfghj', email: 'asha@acme.com', phone: null, source: 'website' });
   svc.sendMail = jest.fn<(...a: any[]) => Promise<any>>().mockResolvedValue(undefined);
   return { svc, tx, teams, email };
