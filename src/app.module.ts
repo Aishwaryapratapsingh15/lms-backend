@@ -9,6 +9,7 @@ import { EmailModule } from './email/email.module';
 import { PublicFormsModule } from './public-forms/public-forms.module';
 import { SettingsModule } from './settings/settings.module';
 import { VendorEventsModule } from './vendor-events/vendor-events.module';
+import { ActivityModule } from './activity/activity.module';
 import { CsrfGuard } from './common/guards/csrf.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
@@ -23,6 +24,7 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
     PublicFormsModule,
     SettingsModule,
     VendorEventsModule,
+    ActivityModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: CsrfGuard },

@@ -14,6 +14,7 @@ import { User } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import { EmailService } from '../email/email.service';
 import { requireJwtSecret } from './jwt-secrets.util';
+import { ActivityService, SessionMeta } from '../activity/activity.service';
 
 @Injectable()
 export class AuthService {
@@ -25,6 +26,7 @@ export class AuthService {
     private configService: ConfigService,
     private refreshTokenService: RefreshTokenService,
     private emailService: EmailService,
+    private activityService: ActivityService,
   ) {}
 
   async validateUser(
@@ -43,16 +45,30 @@ export class AuthService {
     return result;
   }
 
-  async login(loginDto: LoginDto) {
+  async login(loginDto: LoginDto, meta: SessionMeta = {}) {
     const user = await this.validateUser(loginDto.email, loginDto.password);
     if (!user) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    const accessToken = await this.generateAccessToken(user);
-    const refreshToken = await this.refreshTokenService.createRefreshToken(
-      user.id,
+    // Every login opens a session for the activity tracker; both tokens carry
+    // its id so heartbeats and the eventual logout land on the right session.
+    const { sessionId, refreshToken } = await this.prisma.$transaction(
+      async (tx) => {
+        const sessionId = await this.activityService.startSession(
+          user.id,
+          meta,
+          tx,
+        );
+        const refreshToken = await this.refreshTokenService.createRefreshToken(
+          user.id,
+          tx,
+          sessionId,
+        );
+        return { sessionId, refreshToken };
+      },
     );
+    const accessToken = await this.generateAccessToken(user, sessionId);
 
     return {
       user,
@@ -62,7 +78,7 @@ export class AuthService {
     };
   }
 
-  async refreshTokens(refreshToken: string) {
+  async refreshTokens(refreshToken: string, meta: SessionMeta = {}) {
     const payload =
       await this.refreshTokenService.validateRefreshToken(refreshToken);
 
@@ -73,20 +89,25 @@ export class AuthService {
       throw new UnauthorizedException('User not found or inactive');
     }
 
-    const accessToken = await this.generateAccessToken({
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      name: user.name,
-      isActive: user.isActive,
-      sessionVersion: user.sessionVersion,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-    });
+    const { token: newRefreshToken, sessionId } =
+      await this.refreshTokenService.rotateRefreshToken(
+        refreshToken,
+        user.id,
+        meta,
+      );
 
-    const newRefreshToken = await this.refreshTokenService.rotateRefreshToken(
-      refreshToken,
-      user.id,
+    const accessToken = await this.generateAccessToken(
+      {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        name: user.name,
+        isActive: user.isActive,
+        sessionVersion: user.sessionVersion,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      },
+      sessionId,
     );
 
     const { password: _password, ...safeUser } = user;
@@ -141,6 +162,7 @@ export class AuthService {
         where: { userId, revoked: false },
         data: { revoked: true },
       }),
+      this.activityService.endAllSessions(userId, 'PASSWORD_CHANGED'),
     ]);
     return { message: 'Password changed. Please sign in again.' };
   }
@@ -220,6 +242,10 @@ export class AuthService {
         where: { userId: resetToken.userId, revoked: false },
         data: { revoked: true },
       }),
+      this.activityService.endAllSessions(
+        resetToken.userId,
+        'PASSWORD_CHANGED',
+      ),
     ]);
     return { message: 'Password reset successfully. Please sign in.' };
   }
@@ -239,12 +265,14 @@ export class AuthService {
         where: { userId, revoked: false },
         data: { revoked: true },
       }),
+      this.activityService.endAllSessions(userId, 'LOGOUT_ALL'),
     ]);
     return { message: 'Logged out from all devices' };
   }
 
   private async generateAccessToken(
     user: Partial<User> & { id: string; email: string; role: any },
+    sessionId?: string,
   ) {
     const payload = {
       sub: user.id,
@@ -252,6 +280,7 @@ export class AuthService {
       role: user.role,
       name: user.name,
       sessionVersion: user.sessionVersion ?? 0,
+      ...(sessionId ? { sid: sessionId } : {}),
     };
 
     const expiresIn = this.configService.get<string>('JWT_ACCESS_TTL') || '15m';

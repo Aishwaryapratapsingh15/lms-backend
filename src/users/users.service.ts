@@ -5,13 +5,17 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { ActivityService } from '../activity/activity.service';
 import { escapeLikePattern } from '../common/utils/escape-like-pattern';
 import { User, Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly activityService: ActivityService,
+  ) {}
 
   async createUser(
     data: {
@@ -133,6 +137,7 @@ export class UsersService {
         where: { userId: id, revoked: false },
         data: { revoked: true },
       });
+      await this.activityService.endAllSessions(id, 'DISMISSED', tx);
       const user = await tx.user.update({
         where: { id },
         data: { isActive: false, sessionVersion: { increment: 1 } },

@@ -333,9 +333,39 @@ existing access tokens, and returns their assigned leads to the unassigned queue
 The user record is retained internally so lead and follow-up audit history is not
 destroyed.
 
+## Activity Tracker (Super Admin)
+
+Shows the Super Admin who is signed in and how much time each team member
+actively spends in the LMS.
+
+- **Sessions.** Every login opens a `UserSession` (start time, IP address,
+  browser). The session id travels in the access token (`sid`) and on its
+  refresh tokens, so logout, logout-all, password change or reset, a
+  revoked (replayed) refresh token and dismissing the user each close the
+  right sessions with a reason. Tokens issued before this feature get a
+  session at their next refresh.
+- **Active time.** The LMS frontend sends `POST /activity/heartbeat` every
+  60 s, but only while its tab is visible and the user has used the mouse,
+  keyboard or touch screen in the last 5 minutes. The time between two
+  heartbeats counts only if they are at most 120 s apart, so idle time,
+  closed tabs and a sleeping laptop never count. Time is counted per user,
+  so two open tabs or devices are not counted twice. Daily totals use the
+  `ACTIVITY_TIMEZONE` calendar day (default `Asia/Kolkata`).
+- **Lead actions** come from the existing `LeadActivity` records of the
+  team member.
+
+| Endpoint | Role | Returns |
+| --- | --- | --- |
+| `POST /activity/heartbeat` | Any signed-in user | `{ ok, creditedSeconds }` |
+| `GET /activity/overview?date=YYYY-MM-DD` | SUPER_ADMIN | Every active team member for that day (default today): online now, active time, first login, last logout, logins, lead actions |
+| `GET /activity/users/:id?from=YYYY-MM-DD&to=YYYY-MM-DD` | SUPER_ADMIN | One member over a range (default last 7 days, at most 92): daily totals, login sessions with status, lead actions by type and the 50 most recent |
+
+A user shows as online when a heartbeat arrived in the last 150 s on a
+session that is still open.
+
 ## Role Matrix
 
-- SUPER_ADMIN: full access
+- SUPER_ADMIN: full access, including the activity tracker
 - ADMIN: user management + lead management + email
 - SALES: own assigned leads + follow-up + email access
 

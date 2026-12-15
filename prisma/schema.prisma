@@ -69,6 +69,14 @@ enum EmailDirection {
   INBOUND
 }
 
+enum SessionEndReason {
+  LOGOUT
+  LOGOUT_ALL
+  PASSWORD_CHANGED
+  REVOKED
+  DISMISSED
+}
+
 enum TokenType {
   ACCESS
   REFRESH
@@ -114,6 +122,9 @@ model User {
   emailSettingsEdits  EmailSettings[]
   followUpReads       FollowUpRead[]
   vendorEventsCreated VendorEvent[]
+  sessions            UserSession[]
+  dailyActivity       UserDailyActivity[]
+  presence            UserPresence?
 }
 
 // Vendor/product training & launch events — deliberately not tied to any
@@ -134,14 +145,21 @@ model VendorEvent {
 }
 
 model RefreshToken {
-  id        String    @id @default(uuid())
-  token     String    @unique
+  id        String       @id @default(uuid())
+  token     String       @unique
   userId    String
-  type      TokenType @default(REFRESH)
+  type      TokenType    @default(REFRESH)
   expiresAt DateTime
-  revoked   Boolean   @default(false)
-  createdAt DateTime  @default(now())
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revoked   Boolean      @default(false)
+  createdAt DateTime     @default(now())
+  // The login session this token belongs to. Carried over on every rotation
+  // so logout can close the right UserSession. Null for tokens issued before
+  // activity tracking existed.
+  sessionId String?
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session   UserSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId])
 }
 
 model PasswordResetToken {
@@ -410,4 +428,50 @@ model PublicFormSubmission {
   createdAt DateTime @default(now())
 
   @@map("formmodel")
+}
+
+// --- Activity tracker -------------------------------------------------------
+// One row per login. Active time comes from heartbeats the LMS frontend sends
+// while its tab is visible and the user is interacting, so an abandoned tab or
+// a user who never logs out does not inflate the numbers.
+model UserSession {
+  id            String            @id @default(uuid())
+  userId        String
+  startedAt     DateTime          @default(now())
+  // Last heartbeat received for this session (null until the first one).
+  lastSeenAt    DateTime?
+  endedAt       DateTime?
+  endReason     SessionEndReason?
+  activeSeconds Int               @default(0)
+  ipAddress     String?
+  userAgent     String?
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, startedAt])
+  @@index([startedAt])
+  @@index([userId, endedAt])
+}
+
+// Active time per user per calendar day, in ACTIVITY_TIMEZONE (default
+// Asia/Kolkata). Counted at user level, so two open tabs or devices are not
+// counted twice.
+model UserDailyActivity {
+  userId        String
+  day           DateTime @db.Date
+  activeSeconds Int      @default(0)
+  firstSeenAt   DateTime
+  lastSeenAt    DateTime
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
+  @@index([day])
+}
+
+// Latest heartbeat per user: drives the "online now" indicator and is the
+// reference point for crediting active time on the next heartbeat.
+model UserPresence {
+  userId     String    @id
+  lastBeatAt DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

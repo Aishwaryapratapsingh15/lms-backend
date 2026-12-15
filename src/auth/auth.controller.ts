@@ -31,6 +31,7 @@ import {
   buildCsrfCookieOptions,
   clearCookieOptions,
 } from './cookie.util';
+import { sessionMetaFromRequest } from '../activity/activity.service';
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -99,10 +100,11 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Login successful' })
   async login(
     @Body() loginDto: LoginDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const { user, accessToken, refreshToken, expiresIn } =
-      await this.authService.login(loginDto);
+      await this.authService.login(loginDto, sessionMetaFromRequest(req));
     this.setSessionCookies(res, accessToken, refreshToken);
     const csrfToken = this.setCsrfCookie(res);
     return { user, csrfToken, expiresIn };
@@ -123,7 +125,10 @@ export class AuthController {
       throw new UnauthorizedException('Missing refresh token');
     }
     const { user, accessToken, refreshToken: rotated, expiresIn } =
-      await this.authService.refreshTokens(refreshToken);
+      await this.authService.refreshTokens(
+        refreshToken,
+        sessionMetaFromRequest(req),
+      );
     this.setSessionCookies(res, accessToken, rotated);
     const csrfToken = this.setCsrfCookie(res);
     return { user, csrfToken, expiresIn };

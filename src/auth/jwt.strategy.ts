@@ -50,6 +50,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: user.role,
       name: user.name,
       exp: payload.exp,
+      sessionId: typeof payload.sid === 'string' ? payload.sid : undefined,
     };
   }
 }

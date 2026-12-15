@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireJwtSecret } from './jwt-secrets.util';
+import { ActivityService, SessionMeta } from '../activity/activity.service';
 
 type Db = PrismaService | Prisma.TransactionClient;
 
@@ -14,9 +15,14 @@ export class RefreshTokenService {
     private prisma: PrismaService,
     private jwtService: JwtService,
     private configService: ConfigService,
+    private activityService: ActivityService,
   ) {}
 
-  async createRefreshToken(userId: string, db: Db = this.prisma): Promise<string> {
+  async createRefreshToken(
+    userId: string,
+    db: Db = this.prisma,
+    sessionId?: string,
+  ): Promise<string> {
     const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7);
     // jti guarantees two tokens for the same user are never byte-identical —
     // without it, signing twice within the same wall-clock second (same
@@ -38,6 +44,7 @@ export class RefreshTokenService {
         userId,
         type: 'REFRESH',
         expiresAt,
+        sessionId,
       },
     });
 
@@ -71,6 +78,10 @@ export class RefreshTokenService {
       // Treat that as a compromise signal: kill every session for this
       // user (not just this token) rather than just rejecting the request.
       await this.revokeAllForUser(storedToken.userId);
+      await this.activityService.endAllSessions(
+        storedToken.userId,
+        'REVOKED',
+      );
       await this.prisma.user.update({
         where: { id: storedToken.userId },
         data: { sessionVersion: { increment: 1 } },
@@ -85,7 +96,16 @@ export class RefreshTokenService {
     return payload;
   }
 
-  async rotateRefreshToken(oldToken: string, userId: string): Promise<string> {
+  /**
+   * Swaps a refresh token for a new one in the same login session. Tokens
+   * issued before activity tracking existed have no session; the first
+   * rotation opens one for them so their activity is tracked from then on.
+   */
+  async rotateRefreshToken(
+    oldToken: string,
+    userId: string,
+    meta: SessionMeta,
+  ): Promise<{ token: string; sessionId: string }> {
     const existing = await this.prisma.refreshToken.findUnique({
       where: { token: oldToken },
     });
@@ -97,20 +117,30 @@ export class RefreshTokenService {
     // either write fails, the transaction rolls back and the old token
     // stays valid instead of leaving the user with no working token.
     return this.prisma.$transaction(async (tx) => {
-      const newToken = await this.createRefreshToken(userId, tx);
+      const sessionId =
+        existing.sessionId ??
+        (await this.activityService.startSession(userId, meta, tx));
+      const newToken = await this.createRefreshToken(userId, tx, sessionId);
       await tx.refreshToken.update({
         where: { token: oldToken },
         data: { revoked: true },
       });
-      return newToken;
+      return { token: newToken, sessionId };
     });
   }
 
   async revokeToken(token: string) {
+    const stored = await this.prisma.refreshToken.findUnique({
+      where: { token },
+      select: { sessionId: true },
+    });
     await this.prisma.refreshToken.updateMany({
       where: { token },
       data: { revoked: true },
     });
+    if (stored?.sessionId) {
+      await this.activityService.endSession(stored.sessionId, 'LOGOUT');
+    }
   }
 
   async revokeAllForUser(userId: string) {
