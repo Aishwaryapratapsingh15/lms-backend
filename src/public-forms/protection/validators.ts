@@ -70,8 +70,7 @@ export const RequiredLine = (max: number) =>
 
 const NAME_PATTERN_RULE =
   'must have at least 2 letters and use only letters, spaces, dots, apostrophes and hyphens';
-const NAME_REAL_RULE =
-  'does not look like a real name (every name needs vowels, and cannot start with 3 consonants or use sequences like abc/xyz)';
+const NAME_REAL_RULE = "doesn't look real";
 
 // Letter pairs/triples that sound as one consonant: Shreya, Christopher, Dhruv, Schmidt.
 const CONSONANT_UNITS = /sch|sh|ch|th|kh|gh|ph|dh|bh|jh|wh|zh|ck|ng/g;

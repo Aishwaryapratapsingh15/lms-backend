@@ -46,7 +46,7 @@ describe('enquiry DTO', () => {
     for (const name of ['qwrtp', 'xyzxc', 'abcd', 'bcdfg']) {
       const m = await messages(WebsiteEnquiryDto, { ...enquiry, name });
       expect(m).toHaveLength(1);
-      expect(m[0]).toMatch(/real name/);
+      expect(m[0]).toMatch(/look real/);
       expect(m.join()).not.toContain(name);
     }
     for (const name of ['Shreya Krishnan', 'Christopher Nolan', 'Dhruv Bhatt']) {
