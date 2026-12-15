@@ -220,11 +220,27 @@ export class LeadsService {
 
     const where: Prisma.LeadWhereInput = { AND: filters };
     const skip = (query.page - 1) * query.limit;
+    // No sortBy → the original newest-first order, unchanged. With a sortBy,
+    // empty values go last and createdAt/id break ties so paging is stable.
+    const orderBy: Prisma.LeadOrderByWithRelationInput[] = query.sortBy
+      ? [
+          ['company', 'nextFollowUpAt'].includes(query.sortBy)
+            ? {
+                [query.sortBy]: {
+                  sort: query.sortOrder ?? 'desc',
+                  nulls: 'last',
+                },
+              }
+            : { [query.sortBy]: query.sortOrder ?? 'desc' },
+          { createdAt: 'desc' },
+          { id: 'asc' },
+        ]
+      : [{ createdAt: 'desc' }];
     const [data, total] = await this.prisma.$transaction([
       this.prisma.lead.findMany({
         where,
         include: leadRelations,
-        orderBy: { createdAt: 'desc' },
+        orderBy,
         skip,
         take: query.limit,
       }),

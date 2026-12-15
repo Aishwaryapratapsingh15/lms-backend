@@ -12,6 +12,17 @@ import {
   Min,
 } from 'class-validator';
 
+export const LEAD_SORT_FIELDS = [
+  'createdAt',
+  'updatedAt',
+  'fullName',
+  'company',
+  'status',
+  'priority',
+  'nextFollowUpAt',
+] as const;
+export type LeadSortField = (typeof LEAD_SORT_FIELDS)[number];
+
 export class ListLeadsQueryDto {
   @ApiPropertyOptional({ default: 1 })
   @Type(() => Number)
@@ -98,4 +109,16 @@ export class ListLeadsQueryDto {
   @IsDateString()
   @IsOptional()
   prospectedTo?: string;
+
+  // Optional column sort for the Leads table. When omitted the list keeps its
+  // original order (newest first), so existing callers are unaffected.
+  @ApiPropertyOptional({ enum: LEAD_SORT_FIELDS })
+  @IsIn(LEAD_SORT_FIELDS)
+  @IsOptional()
+  sortBy?: LeadSortField;
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' })
+  @IsIn(['asc', 'desc'])
+  @IsOptional()
+  sortOrder?: 'asc' | 'desc';
 }
