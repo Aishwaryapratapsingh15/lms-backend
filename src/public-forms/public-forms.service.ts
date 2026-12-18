@@ -545,7 +545,10 @@ export class PublicFormsService {
 
     try {
       await this.sendMail({
-        to: this.recipientList('CAREERS_TO', 'HR@EICETECHNOLOGY.COM'),
+        to: this.recipientList(
+          'CAREERS_TO',
+          'HR@EICETECHNOLOGY.COM,harshita.chaurasiya@eicetechnology.com',
+        ),
         replyTo: application.email,
         subject,
         html: this.careerEmailHtml(application),
