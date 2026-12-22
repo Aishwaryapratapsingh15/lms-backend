@@ -10,6 +10,7 @@ import { PublicFormsModule } from './public-forms/public-forms.module';
 import { SettingsModule } from './settings/settings.module';
 import { VendorEventsModule } from './vendor-events/vendor-events.module';
 import { ActivityModule } from './activity/activity.module';
+import { QuotationsModule } from './quotations/quotations.module';
 import { CsrfGuard } from './common/guards/csrf.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
@@ -25,6 +26,7 @@ import { HttpExceptionFilter } from './common/filters/http-exception.filter';
     SettingsModule,
     VendorEventsModule,
     ActivityModule,
+    QuotationsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: CsrfGuard },

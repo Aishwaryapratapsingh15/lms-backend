@@ -100,6 +100,16 @@ enum LeadActivityType {
   MEETING_RESCHEDULED
   MEETING_CANCELLED
   EMAIL_REPLY_RECEIVED
+  QUOTATION_CREATED
+  QUOTATION_SENT
+  QUOTATION_STATUS_CHANGED
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
 }
 
 model User {
@@ -125,6 +135,7 @@ model User {
   sessions            UserSession[]
   dailyActivity       UserDailyActivity[]
   presence            UserPresence?
+  quotationsCreated   Quotation[]          @relation("QuotationsCreated")
 }
 
 // Vendor/product training & launch events — deliberately not tied to any
@@ -207,6 +218,7 @@ model Lead {
   followUps          LeadFollowUp[]
   emailLogs          EmailLog[]
   activities         LeadActivity[]
+  quotations         Quotation[]
 
   @@index([assignedToId, archivedAt, createdAt])
   @@index([assignedToId, archivedAt, unassignedAt])
@@ -474,4 +486,58 @@ model UserPresence {
   userId     String    @id
   lastBeatAt DateTime?
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// A price quotation prepared for a lead. Line items are stored as JSON
+// ({ name, description, hsn, quantity, rate, gstRate }); amounts and taxes are
+// always recalculated by the server, never trusted from the client.
+model Quotation {
+  id                String          @id @default(uuid())
+  serial            Int             @unique @default(autoincrement())
+  number            String          @unique
+  leadId            String
+  createdById       String?
+  status            QuotationStatus @default(DRAFT)
+  quotationDate     DateTime
+  validUntil        DateTime
+  clientName        String
+  clientAddress     String?
+  clientGstin       String?
+  countryOfSupply   String          @default("India")
+  placeOfSupply     String
+  placeOfSupplyCode String?
+  interState        Boolean         @default(false)
+  items             Json
+  subtotal          Decimal         @db.Decimal(14, 2)
+  taxTotal          Decimal         @db.Decimal(14, 2)
+  grandTotal        Decimal         @db.Decimal(14, 2)
+  notes             String?
+  terms             String?
+  sentAt            DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  lead              Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  createdBy         User?           @relation("QuotationsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+}
+
+// The seller details printed on every quotation ("Quotation From"). One row,
+// edited by admins in Settings.
+model CompanyProfile {
+  id              String   @id @default("global")
+  name            String   @default("")
+  address         String   @default("")
+  gstin           String?
+  pan             String?
+  email           String?
+  phone           String?
+  state           String   @default("")
+  stateCode       String   @default("")
+  quotationPrefix String   @default("EICE")
+  validityDays    Int      @default(15)
+  defaultTerms    String?
+  bankDetails     String?
+  updatedById     String?
+  updatedAt       DateTime @updatedAt
 }
